@@ -61,10 +61,9 @@ defmodule XqliteEcto3.Types.ExactDecimal do
   The widening is on digits, not on zeros. `cast/1` and `dump/1` refuse a
   value whose written-out form would need more than **6178 digit
   characters** — at most 6180 bytes stored, counting a decimal point and a
-  minus sign. That is `Decimal`'s own default print limit, and it is the
-  widest written-out form any value `Decimal.parse/1` accepts at its
-  defaults can have, so every value a plain `:decimal` field takes is still
-  accepted here.
+  minus sign. That is the widest written-out form any value
+  `Decimal.parse/1` accepts at its defaults can have, so every value a
+  plain `:decimal` field takes is still accepted here.
 
   The ceiling exists because the written-out form has no exponent:
   `"1E+8000000"` is ten characters that would write eight million. The

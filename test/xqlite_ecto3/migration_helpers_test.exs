@@ -127,8 +127,11 @@ defmodule XqliteEcto3.MigrationHelpersTest do
 
     test "array_check/3 rejects JSON that is not an array under the :name it was given" do
       assert {:ok, _} = insert("tags", ~s(["a"]))
-      assert {:error, error} = insert("tags", ~s({"a":1}))
-      assert %Error{details: %Error.Constraint{constraint_name: "tags_are_a_list"}} = error
+
+      for not_an_array <- [~s({"a":1}), "1", ~s("a"), "null"] do
+        assert {:error, error} = insert("tags", not_an_array)
+        assert %Error{details: %Error.Constraint{constraint_name: "tags_are_a_list"}} = error
+      end
     end
   end
 
