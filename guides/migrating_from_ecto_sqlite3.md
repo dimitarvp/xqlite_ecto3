@@ -286,42 +286,45 @@ on a populated table and backfills the existing rows with that value.
 The rebuild-vs-CHECK story around `Ecto.Enum`: if you want the DB to
 reject out-of-set values for an `Ecto.Enum` field, ecto_sqlite3 doesn't
 give you a shortcut; you write the CHECK manually. XqliteEcto3 ships a
-helper that emits the same shape but keyed off the Enum's value list:
+helper that writes the expression from the Enum's value list, and
+`create constraint` adds it to the table:
 
 ```elixir
 import XqliteEcto3.Migration
 
 create table(:users) do
-  add :status, :string,
-    check: enum_check(:status, [:active, :archived, :suspended])
+  add :status, :string
 end
+
+create constraint(:users, :status_enum_check,
+  check: enum_check(:status, [:active, :archived, :suspended])
+)
 ```
 
-The equivalent without the helper (identical SQL, portable across
-adapters):
+The equivalent without the helper (identical SQL, nothing in it is
+specific to XqliteEcto3):
 
 ```elixir
-create table(:users) do
-  add :status, :string,
-    check: %{
-      name: "status_enum_check",
-      expr: "status IN ('active', 'archived', 'suspended')"
-    }
-end
+create constraint(:users, :status_enum_check,
+  check: "status IN ('active', 'archived', 'suspended')"
+)
 ```
 
-Same story for `array_check/2` paired with `XqliteEcto3.Types.Array`.
+Same story for `array_check/1` paired with `XqliteEcto3.Types.Array`.
 
-Name every CHECK you plan to catch in a changeset. When a named CHECK
-fails, SQLite reports the name and `check_constraint(:price, name:
-"price_positive")` matches it. When an **unnamed** one fails, SQLite
+The table may already hold rows. SQLite checks each of them and rejects
+the constraint when one fails the check. The bundled SQLite 3.53 also
+rejects it when the check is NULL for a row, which is what a NULL in the
+column gives with both helpers.
+
+When a named CHECK fails, SQLite reports the name, and
+`check_constraint(:price, name: :price_positive)` matches it.
+`create constraint` always gives a CHECK its name. An **unnamed** one
+comes only from a table created with raw SQL. When it fails, SQLite
 writes the constraint's own expression text in the same place, so what
-comes back for `CHECK (price > 0)` is `"price > 0"` — not the
-`<table>_<field>_check` name Ecto derives, and not anything a changeset
-can declare. An unnamed CHECK therefore always raises the structured
-`XqliteEcto3.Error` rather than converting into a changeset error. The
-helpers above always emit a name; a hand-written `check:` string does
-not.
+comes back for `CHECK (price > 0)` is `"price > 0"`, and `Repo.insert/2`
+raises `Ecto.ConstraintError` unless the changeset declares exactly that
+text as the name. Name every CHECK you plan to catch in a changeset.
 
 ### `DELETE` with `JOIN`
 

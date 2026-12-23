@@ -46,7 +46,7 @@ read out of the file it names. Paths are relative to `lib/xqlite_ecto3/`.
   flag is off; `telemetry/open_telemetry.ex` — `attributes/3` and
   `span_name/2`, a translation to OpenTelemetry's stable database attribute
   names with no OpenTelemetry dependency. `migration.ex` — the opt-in
-  `enum_check/3` and `array_check/2`; `uuid_v7.ex` — `generate/0`; `types/` —
+  `enum_check/2` and `array_check/1`; `uuid_v7.ex` — `generate/0`; `types/` —
   `UUID` (parameterized `:storage`), `Instant`, `Duration`, `TimestampTZ`,
   `Array`, `ExactDecimal` (a decimal as canonical text over a TEXT column);
   `lib/mix/tasks/test_seq.ex` — one OS process per test file.

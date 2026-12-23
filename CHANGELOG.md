@@ -11,6 +11,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking, pre-1.0: `XqliteEcto3.Migration.enum_check/2` and
+  `array_check/1` return the CHECK expression as a string.** They
+  returned a map for the `:check` option of `add/3`, and ecto_sql 3.15
+  raises `ArgumentError` on that option before the adapter sees it. The
+  string goes to `create constraint` instead: `create constraint(:users,
+  :status_enum_check, check: enum_check(:status, [:active, :archived]))`.
+  The `:name` option is gone, because the name is `constraint/3`'s second
+  argument. The names the helpers used to choose were
+  `<column>_enum_check` and `<column>_array_check`; pass the same name to
+  keep a `check_constraint/3` declaration working. A migration file that
+  still passes `check:` or `collate:` to `add/3` has to be edited even if
+  it has already run, or ecto_sql raises on the next fresh database;
+  `collate:` is now spelled `collation:`.
+
+- **Documented: what a CHECK without a name does.** The README and the
+  migration guide said that no changeset can match one and that it raises
+  `XqliteEcto3.Error`. A changeset matches it when it declares the
+  expression text as the name, and `Repo.insert/2` raises
+  `Ecto.ConstraintError` when it does not. Behaviour is unchanged.
+
 - **Breaking, pre-1.0: `XqliteEcto3.Types.Instant` loads the integer
   nanosecond count, not a `%DateTime{}`.** The old read rounded the
   stored count down to a whole microsecond, so a value the repo had just
@@ -268,6 +288,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   written. A left, right, full or lateral join was written as an inner
   join, so other rows than the selected ones could change; it now
   raises `Ecto.QueryError` and writes nothing.
+
+- **`enum_check/2` accepts a value that holds a single quote.** The quote
+  was written into the expression as it was, so SQLite could not parse
+  the statement and the migration failed. It is now doubled.
 
 - **A column's `collation:` reaches the table.** `add :name, :string,
   collation: :nocase` was accepted and the collation left out of the SQL,
@@ -1847,9 +1871,10 @@ ergonomics that other adapters do not provide.
 - Global config knob `:xqlite_ecto3, :binary_id_storage, :string | :binary`
   for UUIDs stored via `field :id, :binary_id`.
 - Opt-in migration helpers:
-  - `XqliteEcto3.Migration.enum_check/3` — CHECK constraint from an
+  - `XqliteEcto3.Migration.enum_check/2` — the CHECK expression for an
     `Ecto.Enum` declaration.
-  - `XqliteEcto3.Migration.array_check/2` — `json_type(col) = 'array'` CHECK.
+  - `XqliteEcto3.Migration.array_check/1` — the `json_type(col) = 'array'`
+    CHECK expression.
 - Opt-in migration feature (behind repo config
   `support_alter_via_table_rebuild: true`): `MODIFY COLUMN` via the full
   SQLite table-rebuild dance, batching all changes in one `alter`

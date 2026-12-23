@@ -192,13 +192,5 @@ defmodule XqliteEcto3.Types.ArrayTest do
       {:ok, loaded} = Array.load(stored, nil, params)
       assert loaded == input
     end
-
-    test "array_check/2 from Migration helper composes with :check option" do
-      alias XqliteEcto3.Migration
-
-      check = Migration.array_check(:items)
-      assert check.name == "items_array_check"
-      assert check.expr == "json_type(items) = 'array'"
-    end
   end
 end

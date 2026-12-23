@@ -4,20 +4,44 @@ defmodule XqliteEcto3.Migration do
 
   These helpers are SQLite-specific. Importing them couples your migrations
   to `xqlite_ecto3`. If portability between adapters matters more than
-  ergonomics, you can inline the equivalent data structures yourself — each
-  helper documents the inline form in its docstring.
+  ergonomics, you can write the equivalent expression yourself — each helper
+  documents it in its docstring.
 
   ## Opt-in philosophy
 
   Nothing in this module activates automatically. Default migration behavior
   is unchanged: loose schemas stay loose until you ask for a guardrail. The
   common case — `Ecto.Enum` fields where you later want the DB layer to
-  reject out-of-set values — gets an ergonomic shortcut via `enum_check/3`.
+  reject out-of-set values — gets an ergonomic shortcut via `enum_check/2`.
+
+  ## CHECK constraints
+
+  `enum_check/2` and `array_check/1` return a CHECK expression as a string. Pass it
+  as the `:check` option of `Ecto.Migration.constraint/3`, where an expression you
+  write yourself goes too:
+
+      create constraint(:users, :status_enum_check,
+        check: enum_check(:status, [:active, :archived])
+      )
+
+      create constraint(:products, :price_positive, check: "price > 0")
+
+  `Ecto.Changeset.check_constraint/3` takes the same name to turn a violation into
+  a changeset error. What SQLite does with such a constraint:
+
+    * Adding it checks every row the table holds. SQLite rejects the constraint
+      when one of them fails the check.
+    * The bundled SQLite 3.53 also rejects it when the check is NULL for one of
+      those rows, and both helpers give NULL for a NULL in the column. A later
+      insert or update whose check is NULL is accepted.
+    * A column that the check uses cannot be removed. Run `drop constraint` before
+      `remove`.
+    * A table that carries a CHECK cannot be rebuilt (see below), so `modify`
+      raises on it until the constraint is dropped.
 
   ## SQLite limitation to be aware of
 
-  CHECK constraints can only be attached at `CREATE TABLE` time in SQLite.
-  Adding a CHECK to an existing column requires a full table rebuild
+  SQLite cannot modify a column in place; that requires a full table rebuild
   (create temp, copy rows, drop, rename, recreate indexes / triggers).
   `xqlite_ecto3` ships an opt-in rebuild behind `support_alter_via_table_rebuild:
   true`. It reconstructs the primary key (single-column and composite), foreign
@@ -28,16 +52,15 @@ defmodule XqliteEcto3.Migration do
   any of those refuses loudly rather than dropping them. A rebuild likewise refuses when a
   *populated* table references the rebuilt one with an `ON DELETE CASCADE`/`SET
   NULL`/`SET DEFAULT` action, since dropping the old table would fire that action
-  on the referencing rows. Adding a CHECK to an existing column therefore still
-  goes through `execute/1` with raw SQL.
+  on the referencing rows.
   """
 
   @doc """
-  Builds a `:check` option value that restricts a column to a fixed set of
+  Returns the CHECK expression that restricts a column to a fixed set of
   values, matching an `Ecto.Enum`'s declared set.
 
-  Does nothing on its own — it just shapes a map that the existing `:check`
-  option on `add/3` and `modify/3` accepts.
+  Does nothing on its own — pass the string as the `:check` option of
+  `Ecto.Migration.constraint/3`.
 
   ## Parameters
 
@@ -48,79 +71,63 @@ defmodule XqliteEcto3.Migration do
       * **keyword list** (e.g. `[active: 1, archived: 2]`), matching the
         integer-backed form of `Ecto.Enum`. Emits `col IN (1, 2)` in declared
         order.
-    * `opts` — optional keyword list:
-      * `:name` — constraint name. Defaults to `"\#{column}_enum_check"`.
 
   ## With the helper (ergonomic, SQLite-coupled)
 
       import XqliteEcto3.Migration
 
       create table(:users) do
-        add :status, :string,
-          check: enum_check(:status, [:active, :archived])
+        add :status, :string
       end
 
-  ## Without the helper (portable across adapters that support `:check`)
+      create constraint(:users, :status_enum_check,
+        check: enum_check(:status, [:active, :archived])
+      )
 
-      create table(:users) do
-        add :status, :string,
-          check: %{
-            name: "status_enum_check",
-            expr: "status IN ('active', 'archived')"
-          }
-      end
+  ## Without the helper (portable across adapters that support CHECK constraints)
+
+      create constraint(:users, :status_enum_check,
+        check: "status IN ('active', 'archived')"
+      )
 
   Users make an informed choice per migration.
 
   ## Examples
 
       iex> XqliteEcto3.Migration.enum_check(:status, [:active, :archived])
-      %{name: "status_enum_check", expr: "status IN ('active', 'archived')"}
+      "status IN ('active', 'archived')"
 
       iex> XqliteEcto3.Migration.enum_check(:priority, low: 1, med: 2, high: 3)
-      %{name: "priority_enum_check", expr: "priority IN (1, 2, 3)"}
-
-      iex> XqliteEcto3.Migration.enum_check(:role, [:admin], name: "admin_only")
-      %{name: "admin_only", expr: "role IN ('admin')"}
+      "priority IN (1, 2, 3)"
 
   Raises `ArgumentError` unless `column` is an atom and `values` is a
   non-empty list.
   """
-  @spec enum_check(atom(), [atom()] | keyword(), keyword()) :: %{
-          name: String.t(),
-          expr: String.t()
-        }
-  def enum_check(column, values, opts \\ [])
-
-  def enum_check(column, values, opts)
-      when is_atom(column) and is_list(values) and values != [] do
-    %{
-      name: Keyword.get(opts, :name, "#{column}_enum_check"),
-      expr: "#{column} IN (#{format_values(values)})"
-    }
+  @spec enum_check(atom(), [atom()] | keyword()) :: String.t()
+  def enum_check(column, values) when is_atom(column) and is_list(values) and values != [] do
+    "#{column} IN (#{format_values(values)})"
   end
 
-  def enum_check(column, values, _opts) do
+  def enum_check(column, values) do
     raise ArgumentError,
           "enum_check expects an atom column and a non-empty values list, " <>
             "got: #{inspect(column)} and #{inspect(values)}"
   end
 
-  # Keyword list with atom keys = integer-backed Ecto.Enum form.
-  # `Keyword.values/1` preserves declared order.
   defp format_values([{key, _v} | _] = kv) when is_atom(key) do
     kv |> Keyword.values() |> Enum.map_join(", ", &to_string/1)
   end
 
-  # Plain list of atoms = string-backed Ecto.Enum form.
   defp format_values(atoms) when is_list(atoms) do
-    Enum.map_join(atoms, ", ", &"'#{&1}'")
+    atoms
+    |> Enum.map(&to_string/1)
+    |> Enum.map_join(", ", &"'#{String.replace(&1, "'", "''")}'")
   end
 
   @doc """
-  Builds a `:check` option value that restricts a column to hold a JSON
+  Returns the CHECK expression that restricts a column to hold a JSON
   array (any non-array JSON — including objects, scalars, and `null` —
-  is rejected).
+  is rejected). Pass it as the `:check` option of `Ecto.Migration.constraint/3`.
 
   Pair with `XqliteEcto3.Types.Array` (which stores as JSON TEXT) when
   you want the DB to refuse malformed writes from non-Ecto paths
@@ -130,38 +137,26 @@ defmodule XqliteEcto3.Migration do
   ## Parameters
 
     * `column` — atom column name.
-    * `opts` — optional keyword list:
-      * `:name` — constraint name. Defaults to `"\#{column}_array_check"`.
 
-  ## With the helper (ergonomic, SQLite-coupled)
+  ## With the helper
 
       import XqliteEcto3.Migration
 
       create table(:posts) do
-        add :tags, :string, check: array_check(:tags)
+        add :tags, :string
       end
 
-  ## Without the helper (portable across adapters supporting `:check`)
+      create constraint(:posts, :tags_array_check, check: array_check(:tags))
 
-      add :tags, :string,
-        check: %{
-          name: "tags_array_check",
-          expr: "json_type(tags) = 'array'"
-        }
+  ## Without the helper
+
+      create constraint(:posts, :tags_array_check, check: "json_type(tags) = 'array'")
 
   ## Examples
 
       iex> XqliteEcto3.Migration.array_check(:tags)
-      %{name: "tags_array_check", expr: "json_type(tags) = 'array'"}
-
-      iex> XqliteEcto3.Migration.array_check(:scores, name: "scores_is_array")
-      %{name: "scores_is_array", expr: "json_type(scores) = 'array'"}
+      "json_type(tags) = 'array'"
   """
-  @spec array_check(atom(), keyword()) :: %{name: String.t(), expr: String.t()}
-  def array_check(column, opts \\ []) when is_atom(column) do
-    %{
-      name: Keyword.get(opts, :name, "#{column}_array_check"),
-      expr: "json_type(#{column}) = 'array'"
-    }
-  end
+  @spec array_check(atom()) :: String.t()
+  def array_check(column) when is_atom(column), do: "json_type(#{column}) = 'array'"
 end

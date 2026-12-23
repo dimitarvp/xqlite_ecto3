@@ -38,14 +38,15 @@ defmodule XqliteEcto3.Types.Array do
 
   ## Opt-in DB-level enforcement
 
-  `XqliteEcto3.Migration.array_check/2` generates a
-  `CHECK (json_type(col) = 'array')` constraint that rejects non-array
-  JSON (including `null`, scalars, objects) at insert/update time:
+  `XqliteEcto3.Migration.array_check/1` returns `json_type(col) = 'array'`,
+  the expression of a CHECK constraint that rejects non-array JSON
+  (including `null`, scalars, objects) at insert/update time:
 
-      add :tags, :string,
+      create constraint(:posts, :tags_array_check,
         check: XqliteEcto3.Migration.array_check(:tags)
+      )
 
-  Opt-in; matches our `enum_check/3` philosophy. Loose schema until
+  Opt-in; matches our `enum_check/2` philosophy. Loose schema until
   you ask for a guardrail.
 
   ## Indexing list elements

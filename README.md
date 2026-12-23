@@ -420,9 +420,12 @@ Enum-backed CHECK constraints:
 import XqliteEcto3.Migration
 
 create table(:users) do
-  add :status, :string,
-    check: enum_check(:status, [:active, :archived, :suspended])
+  add :status, :string
 end
+
+create constraint(:users, :status_enum_check,
+  check: enum_check(:status, [:active, :archived, :suspended])
+)
 ```
 
 Array-shape CHECK for JSON-TEXT arrays (paired with `XqliteEcto3.Types.Array`):
@@ -431,9 +434,15 @@ Array-shape CHECK for JSON-TEXT arrays (paired with `XqliteEcto3.Types.Array`):
 import XqliteEcto3.Migration
 
 create table(:posts) do
-  add :tags, :string, check: array_check(:tags)
+  add :tags, :string
 end
+
+create constraint(:posts, :tags_array_check, check: array_check(:tags))
 ```
+
+Each helper returns the CHECK expression as a string. A string you write yourself works the same way: `check: "price > 0"`. Declare the constraint's name in `check_constraint/3` to turn a violation into a changeset error.
+
+`create constraint` also works on a table that already holds rows. SQLite checks each of them and rejects the constraint when one fails the check. The bundled SQLite 3.53 also rejects it when the check is NULL for a row, which is what a NULL in the column gives with both helpers. A column that the check uses cannot be removed until `drop constraint` has removed the constraint.
 
 `MODIFY COLUMN` via table rebuild (opt-in, at-your-own-cost for large tables):
 
@@ -575,7 +584,7 @@ Permanent SQLite constraints (not adapter choices):
 
 - `conflict_target: [:col]` renders as a bare column list, which SQLite matches only against a UNIQUE constraint or a plain unique index over exactly those columns. Against a **partial** index (`create index(:items, [:sku], unique: true, where: "active = 1")`) or an **expression** index, SQLite rejects the statement with `ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE constraint`. Repeat the index's own definition instead — `conflict_target: {:unsafe_fragment, "(sku) WHERE active = 1"}` — with the columns in parentheses and the `WHERE` clause spelled exactly as the migration declared them. The fragment is passed through untouched, so build it from literals, never from user input.
 
-- An **unnamed** `CHECK` constraint cannot be caught with `check_constraint/3`. SQLite puts the constraint's own expression text where the name goes when a violation is reported, so what comes back for `CHECK (price > 0)` is `"price > 0"` — never the `<table>_<field>_check` name Ecto derives, and never a name a changeset could declare. Name every CHECK you intend to convert into a changeset error (`check: %{name: "price_positive", expr: "price > 0"}`) and declare that same name in `check_constraint/3`; an unnamed one raises the structured `XqliteEcto3.Error` instead.
+- An **unnamed** `CHECK` constraint has no name for `check_constraint/3` to catch. `create constraint` always gives a CHECK its name, so an unnamed one comes only from a table created with raw SQL. SQLite puts the constraint's own expression text where the name goes when a violation is reported, so what comes back for `CHECK (price > 0)` is `"price > 0"`, and `Repo.insert/2` raises `Ecto.ConstraintError` unless the changeset declares exactly that text as the name. Name every CHECK you intend to convert into a changeset error — `create constraint(:products, :price_positive, check: "price > 0")`, or `CONSTRAINT price_positive CHECK (price > 0)` in raw SQL — and declare that same name in `check_constraint/3`.
 
 - `mix ecto.dump` shells out to the `sqlite3` command-line program (its `.dump` command); the bundled SQLite library does not include that program, so install it separately where you run the task. Without it the task stops with a structured `{:missing_executable, "sqlite3"}` error. `mix ecto.load` needs nothing extra — it reads the dump file and runs it in-process.
 
@@ -602,7 +611,7 @@ Ecto users migrating from PostgreSQL expect `:not_null`, `CHECK`, UNIQUE indexes
 
 SQLite's error messages are the canonical string-based format. Most Ecto adapters grep those strings to classify constraint failures. This adapter never does. Extended error codes (SQLITE_CONSTRAINT_UNIQUE etc.) + PRAGMA cross-references produce structured atoms and details in Rust at the xqlite layer; xqlite_ecto3 consumes those and maps to `Ecto.Changeset.*_constraint/3` calls without string work.
 
-The one exception is named CHECK constraints, where the name is only present in SQLite's error text and no PRAGMA exposes it. Parsing happens once, in Rust, at the NIF boundary — never in Elixir. An unnamed CHECK has no name to find there: SQLite writes the constraint's expression text in the same place, so that expression is what comes back, and no changeset declaration can match it (see Known limitations).
+The one exception is named CHECK constraints, where the name is only present in SQLite's error text and no PRAGMA exposes it. Parsing happens once, in Rust, at the NIF boundary — never in Elixir. An unnamed CHECK has no name to find there: SQLite writes the constraint's expression text in the same place, so that expression is what comes back (see Known limitations).
 
 ### Living with a single writer
 
