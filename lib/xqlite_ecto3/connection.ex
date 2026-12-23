@@ -1310,9 +1310,9 @@ defmodule XqliteEcto3.Connection do
       end)
 
     wheres =
-      for %JoinExpr{on: %QueryExpr{expr: value} = query_expr} <- joins,
-          value != true,
-          do: query_expr |> Map.put(:__struct__, BooleanExpr) |> Map.put(:op, :and)
+      joins
+      |> Enum.map(&join_condition(&1, query))
+      |> Enum.reject(&(&1.expr == true))
 
     {[?\s, prefix, ?\s | froms], wheres}
   end
@@ -1321,14 +1321,10 @@ defmodule XqliteEcto3.Connection do
 
   defp join(%{joins: joins} = query, sources) do
     Enum.map(joins, fn
-      %JoinExpr{
-        on: %QueryExpr{expr: expression},
-        qual: qual,
-        ix: ix,
-        source: source
-      } = join ->
+      %JoinExpr{qual: qual, ix: ix, source: source} = join ->
         assert_valid_join(join, query)
 
+        %BooleanExpr{expr: expression} = join_condition(join, query)
         {join, name} = get_source(query, sources, ix, source)
 
         [
@@ -1348,6 +1344,15 @@ defmodule XqliteEcto3.Connection do
   end
 
   defp assert_valid_join(_join_expr, _query), do: :ok
+
+  defp join_condition(%JoinExpr{on: %BooleanExpr{} = condition}, _query), do: condition
+
+  # Ecto before 3.15 built a join's `on` as a `QueryExpr`.
+  defp join_condition(%JoinExpr{}, query) do
+    raise Ecto.QueryError,
+      query: query,
+      message: "the join condition is not a BooleanExpr"
+  end
 
   defp join_on(:cross, true, _sources, _query), do: []
 

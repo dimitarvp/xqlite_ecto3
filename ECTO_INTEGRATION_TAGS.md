@@ -17,7 +17,7 @@ exclusions, then the two whole-file skips. Bundled SQLite version:
 | `:delete_with_join` | supported | conservative rewrite to `DELETE FROM t WHERE pk IN (SELECT …)`; raises `Ecto.QueryError` on shapes we can't safely transform |
 | `:duration_type` | excluded | three separable facts: (a) the shared migration builds the `durations` table WITHOUT complaint (all five columns declare plain `DURATION`; `fields:`/`precision:` leave no trace in the schema, and the default stores the literal text `'10 MONTH'`) — the table is missing from the suite only because the tag is excluded; (b) with the table present, the upstream test still dies at OUR encoder — `%Duration{}` has no clause and reaches the JSON fallback, raising a structured `XqliteEcto3.UnencodableParameterError`; (c) even with an encode clause and a load path, the test's Postgres `fields:`/`precision:` truncation asserts and the parsed-default assert could not be satisfied — the schema carries nothing to truncate by |
 | `:foreign_key_constraint` | supported | not excluded and all 6 pass (`--only foreign_key_constraint` ⇒ 6 passed); rich FK diagnostics (opt-in `rich_fk_diagnostics: true`) synthesize the `<table>_<col>_fkey` name that `foreign_key_constraint/3` matches on |
-| `:insert_cell_wise_defaults` | supported (7/8) | only `repo.exs:864` actually inserts uneven rows (location-excluded): Ecto pads the missing cell with NULL, so the column DEFAULT never applies. The other seven tagged tests pass and run |
+| `:insert_cell_wise_defaults` | supported (7/8) | only `repo.exs:863` actually inserts uneven rows (location-excluded): Ecto pads the missing cell with NULL, so the column DEFAULT never applies. The other seven tagged tests pass and run |
 | `:insert_select` | supported | `insert_all` emits NULL for Ecto-padded uneven rows; trivial WHERE injected to disambiguate `ON CONFLICT` |
 | `:json_extract_path` | supported (4/5, one permanent location exclusion) | untyped boolean SELECTs return 1/0 by design — no load hook exists for untyped selects, so no coercion layer is coming; `type.exs:359` is location-excluded and the sanctioned fix is explicit `type(..., :boolean)` (see json_extract_path_test.exs) |
 | `:like_match_blob` | supported | bundled SQLite 3.53.2 is NOT built with `SQLITE_LIKE_DOESNT_MATCH_BLOBS`; `LIKE` matches BLOB operands, so both tagged `type.exs` tests pass un-excluded. (`:binary` columns are declared BLOB — no affinity — and the storage class follows the value: text for valid UTF-8, blob otherwise; LIKE matches both) |
@@ -29,7 +29,7 @@ exclusions, then the two whole-file skips. Bundled SQLite version:
 | `:on_delete_default_all` | supported | SQLite supports `ON DELETE SET DEFAULT` |
 | `:on_delete_default_column_list` | excluded | SQLite `ON DELETE SET DEFAULT` applies to all FK columns; no column-list syntax |
 | `:on_delete_nilify_column_list` | excluded | SQLite `ON DELETE SET NULL` applies to all FK columns; no column-list syntax |
-| `:placeholders` | supported | incidentally covered by the `INSERT SELECT ... WHERE 1` disambiguator; the (`:placeholders + :with_conflict_target`) location exclusion — the test now at `repo.exs:1106` — was re-enabled after verification |
+| `:placeholders` | supported | incidentally covered by the `INSERT SELECT ... WHERE 1` disambiguator; the (`:placeholders + :with_conflict_target`) location exclusion — the test now at `repo.exs:1105` — was re-enabled after verification |
 | `:prefix` | excluded | SQLite has no schema/namespace concept |
 | `:remove_column_if_exists` | supported | adapter checks `PRAGMA table_info()` per alter block; filters no-ops |
 | `:right_join` | supported | SQLite 3.39+ supports RIGHT JOIN and FULL OUTER JOIN |
@@ -57,7 +57,7 @@ full rationales live next to each tuple in `test/test_helper.exs`.
 | `ecto .../cases/interval.exs:351` | `datetime_add uses utc_datetime_usec with decimal increment`: same millisecond-precision limit |
 | `ecto .../cases/type.exs:359` | untyped boolean SELECT returns 1/0 (no load hook on untyped selects); use `type(..., :boolean)` |
 | `ecto_sql .../sql/migration.exs:664` | `modify` with a `references(...)` type — the up-front reference refusal, not a SQLite limit |
-| `ecto .../cases/repo.exs:864` | uneven `insert_all` rows: the NULL Ecto pads in suppresses the column DEFAULT |
+| `ecto .../cases/repo.exs:863` | uneven `insert_all` rows: the NULL Ecto pads in suppresses the column DEFAULT |
 | `ecto .../cases/type.exs:234` | array literals inside a query body and `update_all` `push:`/`pull:` do not translate |
 | `ecto_sql .../sql/sql.exs:30` | raw query results carry no type information, so the JSON-stored array cannot decode back to a list (SQLite accepts the statement itself) |
 | `ecto_sql .../sql/sql.exs:38` | Postgres `array[1,2,3]` literal syntax |

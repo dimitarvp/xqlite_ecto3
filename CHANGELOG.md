@@ -246,6 +246,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **ecto_sql 3.15 is required, and joins build on it.** Ecto 3.15 holds
+  a join's `on` in another struct, so on it `Repo.all` and
+  `Repo.delete_all` with a join raised `FunctionClauseError`, and
+  `Repo.update_all` with a join left the `on` out of its WHERE clause and
+  wrote rows that did not match it. The requirement moves from `~> 3.14`
+  to `~> 3.15`.
+
 - **Four connect options are bounded where SQLite stops keeping the
   value.** `cache_size` outside the 32-bit range and `wal_autocheckpoint`
   above 2_147_483_647 were stored by SQLite as 0, and `mmap_size` above

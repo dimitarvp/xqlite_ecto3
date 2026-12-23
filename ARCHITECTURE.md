@@ -180,7 +180,7 @@ keeping the structured details SQLite gave with
 `FkDiagnostics` only under `rich_fk_diagnostics: true`, and stamps
 `:statement`. It runs only on a connection the disconnect verdict kept (flow
 4). `Ecto.Adapters.SQL`
-(`deps/ecto_sql/lib/ecto/adapters/sql.ex:1207`) calls
+(`deps/ecto_sql/lib/ecto/adapters/sql.ex:1212`) calls
 `Connection.to_constraints/2`, which matches the `Error.Constraint` subtype and
 returns `[{:unique, name}]`, `[{:foreign_key, name}, ...]`, `[{:check, name}]`
 or `[]` — an empty list makes ecto_sql re-raise the structured error, which is
@@ -383,8 +383,8 @@ both disconnect. A counter above `0` whose savepoints a raw `RELEASE` or
 side-effect-free read, so it keeps SQLite's own `:sqlite_failure`.
 
 Under `Ecto.Adapters.SQL.Sandbox` the wrapper transaction opens with `mode:
-:transaction` (`deps/ecto_sql/lib/ecto/adapters/sql/sandbox.ex:659`) and a
-`Repo.transaction` in the test body arrives as `mode: :savepoint` (line 361).
+:transaction` (`deps/ecto_sql/lib/ecto/adapters/sql/sandbox.ex:657`) and a
+`Repo.transaction` in the test body arrives as `mode: :savepoint` (line 359).
 A `Repo.transaction` nested inside that one opens no savepoint at all —
 DBConnection runs a nested body inside the transaction already open — so the
 counter is `0` or `1`, not the test's nesting depth.

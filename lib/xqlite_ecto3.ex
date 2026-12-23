@@ -1223,6 +1223,7 @@ defmodule XqliteEcto3 do
   # literal counts too, so the only failure mode is a safe refusal. A name
   # carrying a double quote is stored with that quote doubled, and cannot
   # appear unquoted at all, so both spellings are looked for.
+  # sobelow_skip ["DOS.Regex"]
   defp word_pattern(name) do
     bare = Regex.escape(name)
     doubled = Regex.escape(String.replace(name, ~s|"|, ~s|""|))

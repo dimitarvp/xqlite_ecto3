@@ -54,12 +54,12 @@ excludes = [
   # SQLite has no SQL-standard isolation levels
   :transaction_isolation,
 
-  # repo.exs:864 "insert all": SQLite multi-row VALUES requires all rows
+  # repo.exs:863 "insert all": SQLite multi-row VALUES requires all rows
   # to have the same columns, and Ecto pads a missing cell with NULL — so
   # the column DEFAULT never applies. Only this one upstream test inserts
   # uneven rows; the other seven tagged :insert_cell_wise_defaults use
   # uniform rows, pass, and now run.
-  {:location, {"deps/ecto/integration_test/cases/repo.exs", 864}},
+  {:location, {"deps/ecto/integration_test/cases/repo.exs", 863}},
 
   # JSON stored as TEXT; without schema Ecto cannot invoke JSON decoder
   :map_type_schemaless,

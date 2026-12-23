@@ -137,8 +137,9 @@ defmodule XqliteEcto3.PooledMemoryDatabaseTest do
   end
 
   defp driver_opts(opts) do
-    %{start: {_pool, :start_link, [{XqliteEcto3.Driver, driver_opts}]}} = Conn.child_spec(opts)
+    %{start: {_pool, :start_link, [{XqliteEcto3.Driver, wrapped_opts}]}} = Conn.child_spec(opts)
 
+    %DBConnection.SensitiveData{data: driver_opts} = wrapped_opts
     driver_opts
   end
 end
