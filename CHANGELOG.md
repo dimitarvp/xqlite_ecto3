@@ -246,6 +246,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A nested expression answers what its Elixir form says.** Some
+  operands were written without the parentheses they need. SQLite then
+  bound them another way and answered wrong rows without an error, and in
+  the `where` of an `update_all` or a `delete_all` that meant writing the
+  wrong rows. Now grouped: an `in` or a `not` beside another operator
+  (`t.y == (t.x in [1, 2])`); an expression on the left of `in` or inside
+  `is_nil/1` (`is_nil(not t.z)`); an expression as the count of
+  `datetime_add/3`, `date_add/3` or `from_now/2`, where
+  `datetime_add(t.d, t.a + t.b, "day")` answered `NULL`; an expression as
+  a fragment's argument, where `fragment("? * 2", t.a + t.b)` doubled only
+  `b`; a comparison or a boolean expression as the value of `inc:`, which
+  stored the outcome of the comparison instead of adding it; and an
+  expression inside `type/2` where the adapter writes no cast (`:binary`,
+  and `:binary_id` or `:uuid` under `:binary` storage). A column, a
+  parameter or a literal is still written without parentheses.
+
 - **ecto_sql 3.15 is required, and joins build on it.** Ecto 3.15 holds
   a join's `on` in another struct, so on it `Repo.all` and
   `Repo.delete_all` with a join raised `FunctionClauseError`, and

@@ -248,6 +248,15 @@ defmodule XqliteEcto3.BinaryIdStorageTest do
 
       assert stored == [["blob", 16], ["blob", 16]]
     end
+
+    test "a typed sum stays one operand of the text around it" do
+      TestRepo.query!("CREATE TEMP TABLE bid_sum(a INTEGER, b INTEGER)")
+      TestRepo.query!("INSERT INTO bid_sum VALUES (1, 2)")
+
+      doubled = from(t in "bid_sum", select: fragment("? * 2", type(t.a + t.b, :binary_id)))
+
+      assert TestRepo.all(doubled) == [6]
+    end
   end
 
   describe "a BLOB parameter through the driver" do

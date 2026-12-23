@@ -1272,7 +1272,7 @@ defmodule XqliteEcto3.Connection do
       quoted_key,
       " = ",
       quoted_key,
-      " + " | expr(value, sources, query)
+      " + " | maybe_paren(value, sources, query)
     ]
   end
 
@@ -1593,7 +1593,7 @@ defmodule XqliteEcto3.Connection do
 
   defp expr({:in, _, [left, right]}, sources, query) when is_list(right) do
     args = Enum.map_intersperse(right, ?,, &expr(&1, sources, query))
-    [expr(left, sources, query), " IN (", args, ?)]
+    [maybe_paren(left, sources, query), " IN (", args, ?)]
   end
 
   defp expr({:in, _, [_, {:^, _, [_, 0]}]}, _sources, _query) do
@@ -1602,17 +1602,17 @@ defmodule XqliteEcto3.Connection do
 
   defp expr({:in, _, [left, {:^, _, [ix, len]}]}, sources, query) do
     args = Enum.map_intersperse(ix..(ix + len - 1), ?,, &[??, Integer.to_string(&1 + 1)])
-    [expr(left, sources, query), " IN (", args, ?)]
+    [maybe_paren(left, sources, query), " IN (", args, ?)]
   end
 
   defp expr({:in, _, [left, %Ecto.SubQuery{} = subquery]}, sources, query) do
-    [expr(left, sources, query), " IN ", expr(subquery, sources, query)]
+    [maybe_paren(left, sources, query), " IN ", expr(subquery, sources, query)]
   end
 
   # The right side is a JSON-encoded array parameter, so it is unrolled with JSON_EACH.
   defp expr({:in, _, [left, right]}, sources, query) do
     [
-      expr(left, sources, query),
+      maybe_paren(left, sources, query),
       " IN (SELECT value FROM JSON_EACH(",
       expr(right, sources, query),
       ?),
@@ -1621,7 +1621,7 @@ defmodule XqliteEcto3.Connection do
   end
 
   defp expr({:is_nil, _, [arg]}, sources, query) do
-    [expr(arg, sources, query), " IS NULL"]
+    [maybe_paren(arg, sources, query), " IS NULL"]
   end
 
   defp expr({:not, _, [expression]}, sources, query) do
@@ -1772,7 +1772,7 @@ defmodule XqliteEcto3.Connection do
     case handle_call(fun, length(args)) do
       {:binary_op, op} ->
         [left, right] = args
-        [op_to_binary(left, sources, query), op | op_to_binary(right, sources, query)]
+        [maybe_paren(left, sources, query), op | maybe_paren(right, sources, query)]
 
       {:fun, fun} ->
         [
@@ -1832,7 +1832,7 @@ defmodule XqliteEcto3.Connection do
   # A bound binary already carries its storage class (TEXT when valid
   # UTF-8, BLOB otherwise); a CAST AS BLOB would never match a TEXT row.
   defp expr(%Ecto.Query.Tagged{value: other, type: :binary}, sources, query) do
-    expr(other, sources, query)
+    maybe_paren(other, sources, query)
   end
 
   # :binary_id and :uuid query-param Tagged values share the same storage
@@ -1845,7 +1845,7 @@ defmodule XqliteEcto3.Connection do
         ["CAST(", expr(expr, sources, query), " AS ", column_type(:string, query), ?)]
 
       :binary ->
-        [expr(expr, sources, query)]
+        [maybe_paren(expr, sources, query)]
     end
   end
 
@@ -1930,30 +1930,38 @@ defmodule XqliteEcto3.Connection do
   # is visible; non-arithmetic round-trips via TEXT storage keep full
   # precision.
   defp interval(count, "microsecond", sources) do
-    "(#{expr(count, sources, nil)} / 1000000.0) || ' seconds'"
+    "(#{maybe_paren(count, sources, nil)} / 1000000.0) || ' seconds'"
   end
 
   defp interval(count, "millisecond", sources) do
-    "(#{expr(count, sources, nil)} / 1000.0) || ' seconds'"
+    "(#{maybe_paren(count, sources, nil)} / 1000.0) || ' seconds'"
   end
 
   defp interval(count, "week", sources) do
-    "(#{expr(count, sources, nil)} * 7) || ' days'"
+    "(#{maybe_paren(count, sources, nil)} * 7) || ' days'"
   end
 
   defp interval(count, interval, sources) do
-    "#{expr(count, sources, nil)} || ' #{interval}'"
+    "#{maybe_paren(count, sources, nil)} || ' #{interval}'"
   end
 
-  defp op_to_binary({op, _, [_, _]} = expression, sources, query) when op in @binary_ops do
+  defp maybe_paren({op, _, [_, _]} = expression, sources, query) when op in @binary_ops do
     paren_expr(expression, sources, query)
   end
 
-  defp op_to_binary({:is_nil, _, [_]} = expression, sources, query) do
+  defp maybe_paren({:is_nil, _, [_]} = expression, sources, query) do
     paren_expr(expression, sources, query)
   end
 
-  defp op_to_binary(expression, sources, query) do
+  defp maybe_paren({:not, _, [_]} = expression, sources, query) do
+    paren_expr(expression, sources, query)
+  end
+
+  defp maybe_paren({:in, _, [_, _]} = expression, sources, query) do
+    paren_expr(expression, sources, query)
+  end
+
+  defp maybe_paren(expression, sources, query) do
     expr(expression, sources, query)
   end
 
@@ -2281,7 +2289,7 @@ defmodule XqliteEcto3.Connection do
     parts
     |> Enum.map(fn
       {:raw, part} -> part
-      {:expr, expression} -> expr(expression, sources, query)
+      {:expr, expression} -> maybe_paren(expression, sources, query)
     end)
     |> parens_for_select()
   end
