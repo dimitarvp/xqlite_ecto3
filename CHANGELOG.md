@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: Elixir 1.18 is required, and OTP 26 is no longer tested.**
+  `mix.exs` asks for `~> 1.18`, where it asked for `~> 1.17`. The oldest
+  pair CI runs is Elixir 1.18 on OTP 27; Elixir 1.17 and OTP 26 left its
+  matrix.
+
 - **Breaking, pre-1.0: `XqliteEcto3.Migration.enum_check/4` and
   `array_check/3` take the table and return the whole constraint.** They
   returned a map for the `:check` option of `add/3`, and ecto_sql 3.15

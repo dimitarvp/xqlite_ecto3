@@ -113,25 +113,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-2022]
-        elixir: ["1.17", "1.18", "1.19", "1.20"]
-        otp: ["26", "27", "28", "29"]
-        # Official pairs only (compatibility-and-deprecations): 1.17/1.18
-        # top out at OTP 27, 1.19 at 28; 1.20 supports 27-29 (not 26).
-        exclude:
+        os: [ubuntu-latest, windows-2022]
+        elixir: &elixir_versions ["1.18", "1.19", "1.20"]
+        otp: &otp_versions ["27", "28", "29"]
+        # Official pairs only (compatibility-and-deprecations): 1.18 tops
+        # out at OTP 27, 1.19 at 28; 1.20 supports 27-29.
+        exclude: &unofficial_pairs
           - otp: "28"
             elixir: "1.18"
-          - otp: "28"
-            elixir: "1.17"
-          - otp: "29"
-            elixir: "1.17"
           - otp: "29"
             elixir: "1.18"
           - otp: "29"
             elixir: "1.19"
-          - otp: "26"
-            elixir: "1.20"
-    steps:
+    steps: &test_steps
       - name: Checkout code
         uses: actions/checkout@v6
 
@@ -160,6 +154,23 @@ jobs:
 
       - name: Run tests
         run: mix xqlite_ecto3.test.seq
+
+  # GitHub hands out few macOS runners at a time and cancels a job that has
+  # waited about 25 minutes for one, so the macOS entries run two at a time.
+  test_macos:
+    name: Tests
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    needs: format_and_lint
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        os: [macos-latest]
+        elixir: *elixir_versions
+        otp: *otp_versions
+        exclude: *unofficial_pairs
+    steps: *test_steps
 
   coverage:
     name: Coverage
