@@ -423,9 +423,7 @@ create table(:users) do
   add :status, :string
 end
 
-create constraint(:users, :status_enum_check,
-  check: enum_check(:status, [:active, :archived, :suspended])
-)
+create enum_check(:users, :status, [:active, :archived, :suspended])
 ```
 
 Array-shape CHECK for JSON-TEXT arrays (paired with `XqliteEcto3.Types.Array`):
@@ -437,10 +435,10 @@ create table(:posts) do
   add :tags, :string
 end
 
-create constraint(:posts, :tags_array_check, check: array_check(:tags))
+create array_check(:posts, :tags)
 ```
 
-Each helper returns the CHECK expression as a string. A string you write yourself works the same way: `check: "price > 0"`. Declare the constraint's name in `check_constraint/3` to turn a violation into a changeset error.
+Each helper returns the whole constraint: the table, the name and the CHECK expression. The name is `<column>_enum_check` or `<column>_array_check`; the `:name` option sets another one. Any other CHECK goes through `constraint/3`: `create constraint(:products, :price_positive, check: "price > 0")`. Declare the constraint's name in the changeset to turn a violation into a changeset error: `check_constraint(:status, name: :status_enum_check)`.
 
 `create constraint` also works on a table that already holds rows. SQLite checks each of them and rejects the constraint when one fails the check. The bundled SQLite 3.53 also rejects it when the check is NULL for a row, which is what a NULL in the column gives with both helpers. A column that the check uses cannot be removed until `drop constraint` has removed the constraint.
 

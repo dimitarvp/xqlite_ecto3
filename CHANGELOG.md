@@ -11,19 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Breaking, pre-1.0: `XqliteEcto3.Migration.enum_check/2` and
-  `array_check/1` return the CHECK expression as a string.** They
+- **Breaking, pre-1.0: `XqliteEcto3.Migration.enum_check/4` and
+  `array_check/3` take the table and return the whole constraint.** They
   returned a map for the `:check` option of `add/3`, and ecto_sql 3.15
-  raises `ArgumentError` on that option before the adapter sees it. The
-  string goes to `create constraint` instead: `create constraint(:users,
-  :status_enum_check, check: enum_check(:status, [:active, :archived]))`.
-  The `:name` option is gone, because the name is `constraint/3`'s second
-  argument. The names the helpers used to choose were
-  `<column>_enum_check` and `<column>_array_check`; pass the same name to
-  keep a `check_constraint/3` declaration working. A migration file that
-  still passes `check:` or `collate:` to `add/3` has to be edited even if
-  it has already run, or ecto_sql raises on the next fresh database;
-  `collate:` is now spelled `collation:`.
+  raises `ArgumentError` on that option before the adapter sees it. They
+  now return an `%Ecto.Migration.Constraint{}`, which goes to `create`:
+  `create enum_check(:users, :status, [:active, :archived])`. The table is
+  the new first argument. The default names are the same as before,
+  `<column>_enum_check` and `<column>_array_check`, and `:name` still sets
+  another one, so a `check_constraint/3` declaration keeps working. Any
+  other option raises `ArgumentError`, and so does a `:name` that is
+  neither an atom nor a non-empty string. A migration file that still
+  passes `check:` or `collate:` to `add/3` has to be edited even if it has
+  already run, or ecto_sql raises on the next fresh database; `collate:`
+  is now spelled `collation:`.
 
 - **Documented: what a CHECK without a name does.** The README and the
   migration guide said that no changeset can match one and that it raises
@@ -289,7 +290,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   join, so other rows than the selected ones could change; it now
   raises `Ecto.QueryError` and writes nothing.
 
-- **`enum_check/2` accepts a value that holds a single quote.** The quote
+- **`enum_check/4` accepts a value that holds a single quote.** The quote
   was written into the expression as it was, so SQLite could not parse
   the statement and the migration failed. It is now doubled.
 
@@ -1871,10 +1872,10 @@ ergonomics that other adapters do not provide.
 - Global config knob `:xqlite_ecto3, :binary_id_storage, :string | :binary`
   for UUIDs stored via `field :id, :binary_id`.
 - Opt-in migration helpers:
-  - `XqliteEcto3.Migration.enum_check/2` — the CHECK expression for an
+  - `XqliteEcto3.Migration.enum_check/4` — the CHECK constraint for an
     `Ecto.Enum` declaration.
-  - `XqliteEcto3.Migration.array_check/1` — the `json_type(col) = 'array'`
-    CHECK expression.
+  - `XqliteEcto3.Migration.array_check/3` — the `json_type(col) = 'array'`
+    CHECK constraint.
 - Opt-in migration feature (behind repo config
   `support_alter_via_table_rebuild: true`): `MODIFY COLUMN` via the full
   SQLite table-rebuild dance, batching all changes in one `alter`

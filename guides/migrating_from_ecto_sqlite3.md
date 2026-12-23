@@ -286,8 +286,8 @@ on a populated table and backfills the existing rows with that value.
 The rebuild-vs-CHECK story around `Ecto.Enum`: if you want the DB to
 reject out-of-set values for an `Ecto.Enum` field, ecto_sqlite3 doesn't
 give you a shortcut; you write the CHECK manually. XqliteEcto3 ships a
-helper that writes the expression from the Enum's value list, and
-`create constraint` adds it to the table:
+helper that builds the whole constraint from the Enum's value list, and
+`create` adds it to the table:
 
 ```elixir
 import XqliteEcto3.Migration
@@ -296,13 +296,13 @@ create table(:users) do
   add :status, :string
 end
 
-create constraint(:users, :status_enum_check,
-  check: enum_check(:status, [:active, :archived, :suspended])
-)
+create enum_check(:users, :status, [:active, :archived, :suspended])
 ```
 
-The equivalent without the helper (identical SQL, nothing in it is
-specific to XqliteEcto3):
+The constraint's name is the column's name plus `_enum_check`, here
+`status_enum_check`; the `:name` option sets another one. The equivalent
+without the helper (identical SQL, nothing in it is specific to
+XqliteEcto3):
 
 ```elixir
 create constraint(:users, :status_enum_check,
@@ -310,7 +310,8 @@ create constraint(:users, :status_enum_check,
 )
 ```
 
-Same story for `array_check/1` paired with `XqliteEcto3.Types.Array`.
+Same story for `create array_check(:posts, :tags)`, paired with
+`XqliteEcto3.Types.Array`; its name is `tags_array_check`.
 
 The table may already hold rows. SQLite checks each of them and rejects
 the constraint when one fails the check. The bundled SQLite 3.53 also
@@ -318,7 +319,7 @@ rejects it when the check is NULL for a row, which is what a NULL in the
 column gives with both helpers.
 
 When a named CHECK fails, SQLite reports the name, and
-`check_constraint(:price, name: :price_positive)` matches it.
+`check_constraint(:status, name: :status_enum_check)` matches it.
 `create constraint` always gives a CHECK its name. An **unnamed** one
 comes only from a table created with raw SQL. When it fails, SQLite
 writes the constraint's own expression text in the same place, so what

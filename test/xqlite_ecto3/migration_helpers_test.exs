@@ -29,19 +29,15 @@ defmodule XqliteEcto3.MigrationHelpersTest do
         add(:tags, :string)
       end
 
-      create(
-        constraint(:helper_checks, :status_enum_check,
-          check: enum_check(:status, [:active, :archived])
-        )
-      )
-
-      create(constraint(:helper_checks, :tags_array_check, check: array_check(:tags)))
+      create(enum_check(:helper_checks, :status, [:active, :archived]))
+      create(array_check(:helper_checks, :tags, name: :tags_are_a_list))
     end
   end
 
-  describe "enum_check/2 over a list of atoms" do
+  describe "enum_check/4 over a list of atoms" do
     test "doubles a single quote inside a value" do
-      assert Migration.enum_check(:status, [:active, :"it's"]) == "status IN ('active', 'it''s')"
+      assert Migration.enum_check(:users, :status, [:active, :"it's"]).check ==
+               "status IN ('active', 'it''s')"
     end
 
     property "is true for each listed value and false for any other" do
@@ -50,15 +46,16 @@ defmodule XqliteEcto3.MigrationHelpersTest do
               other <- enum_text(),
               max_runs: @law_runs
             ) do
-        check = Migration.enum_check(:value, Enum.map(texts, &String.to_atom/1))
-        assert_members(check, texts, other)
+        constraint = Migration.enum_check(:items, :value, Enum.map(texts, &String.to_atom/1))
+        assert_members(constraint.check, texts, other)
       end
     end
   end
 
-  describe "enum_check/2 over a keyword list" do
+  describe "enum_check/4 over a keyword list" do
     test "keeps the declared order of the integers" do
-      assert Migration.enum_check(:priority, high: 3, low: 1, med: 2) == "priority IN (3, 1, 2)"
+      assert Migration.enum_check(:tasks, :priority, high: 3, low: 1, med: 2).check ==
+               "priority IN (3, 1, 2)"
     end
 
     property "is true for each listed integer and false for any other" do
@@ -67,30 +64,53 @@ defmodule XqliteEcto3.MigrationHelpersTest do
               other <- int64(),
               max_runs: @law_runs
             ) do
-        check = Migration.enum_check(:value, values)
-        assert_members(check, Keyword.values(values), other)
+        constraint = Migration.enum_check(:items, :value, values)
+        assert_members(constraint.check, Keyword.values(values), other)
       end
     end
   end
 
-  describe "enum_check/2 argument validation" do
-    test "refuses empty values list" do
-      assert_raise ArgumentError, fn ->
-        Migration.enum_check(:status, [])
+  describe "both helpers raise ArgumentError for" do
+    test "a :name that is neither an atom nor a non-empty string" do
+      for name <- [nil, "", 1] do
+        assert_raise ArgumentError, fn ->
+          Migration.enum_check(:users, :status, [:active], name: name)
+        end
+
+        assert_raise ArgumentError, fn -> Migration.array_check(:posts, :tags, name: name) end
       end
     end
 
-    test "refuses non-atom column" do
+    test "a table that is neither an atom nor a binary" do
+      assert_raise ArgumentError, fn -> Migration.enum_check(1, :status, [:active]) end
+      assert_raise ArgumentError, fn -> Migration.array_check(1, :tags) end
+    end
+
+    test "a column that is no atom" do
+      assert_raise ArgumentError, fn -> Migration.enum_check(:users, "status", [:active]) end
+      assert_raise ArgumentError, fn -> Migration.array_check(:posts, "tags") end
+    end
+
+    test "an option other than :name" do
       assert_raise ArgumentError, fn ->
-        Migration.enum_check("status", [:active])
+        Migration.enum_check(:users, :status, [:active], validate: false)
       end
+
+      assert_raise ArgumentError, fn -> Migration.array_check(:posts, :tags, validate: false) end
     end
   end
 
-  test "both expressions are NULL for a NULL in the column" do
-    for check <- [Migration.enum_check(:value, [:active]), Migration.array_check(:value)] do
+  test "enum_check/4 raises ArgumentError for an empty values list" do
+    assert_raise ArgumentError, fn -> Migration.enum_check(:users, :status, []) end
+  end
+
+  test "both checks are NULL for a NULL in the column of a table named by a binary" do
+    for constraint <- [
+          Migration.enum_check("items", :value, [:active]),
+          Migration.array_check("items", :value)
+        ] do
       assert %{rows: [[1]]} =
-               TestRepo.query!("SELECT (#{check}) IS NULL FROM (SELECT NULL AS value)")
+               TestRepo.query!("SELECT (#{constraint.check}) IS NULL FROM (SELECT NULL AS value)")
     end
   end
 
@@ -99,16 +119,16 @@ defmodule XqliteEcto3.MigrationHelpersTest do
       Ecto.Migrator.up(TestRepo, 20_261_223_005, CheckedColumns, log: false)
     end
 
-    test "enum_check/2 rejects a value outside the list under the constraint's name" do
+    test "enum_check/4 rejects a value outside the list under its default name" do
       assert {:ok, _} = insert("status", "archived")
       assert {:error, error} = insert("status", "deleted")
       assert %Error{details: %Error.Constraint{constraint_name: "status_enum_check"}} = error
     end
 
-    test "array_check/1 rejects JSON that is not an array under the constraint's name" do
+    test "array_check/3 rejects JSON that is not an array under the :name it was given" do
       assert {:ok, _} = insert("tags", ~s(["a"]))
       assert {:error, error} = insert("tags", ~s({"a":1}))
-      assert %Error{details: %Error.Constraint{constraint_name: "tags_array_check"}} = error
+      assert %Error{details: %Error.Constraint{constraint_name: "tags_are_a_list"}} = error
     end
   end
 

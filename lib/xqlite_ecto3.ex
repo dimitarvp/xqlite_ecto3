@@ -19,8 +19,8 @@ defmodule XqliteEcto3 do
   ## Migration helpers
 
   `XqliteEcto3.Migration` exposes opt-in helpers for SQLite-specific
-  migration patterns — most notably `enum_check/2` for generating the
-  `col IN (...)` expression of a CHECK constraint that mirrors an `Ecto.Enum`'s
+  migration patterns — most notably `enum_check/4` for building the
+  `col IN (...)` CHECK constraint that mirrors an `Ecto.Enum`'s
   declared values. Importing those helpers couples your migrations to
   `xqlite_ecto3`; each helper also documents its inline equivalent if
   portability matters more than ergonomics.
@@ -128,7 +128,7 @@ defmodule XqliteEcto3 do
   `XqliteEcto3.Types.Array` stores Elixir lists as JSON text. Accepts
   a `:element` parameter for per-element type-checking (`:any` default,
   or `:string | :integer | :float | :boolean`). Pair with
-  `XqliteEcto3.Migration.array_check/1` in migrations to reject
+  `XqliteEcto3.Migration.array_check/3` in migrations to reject
   non-array writes at the DB level.
 
   `XqliteEcto3.Types.Instant` stores moments in time as int64
