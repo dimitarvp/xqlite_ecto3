@@ -62,7 +62,7 @@ defmodule XqliteEcto3.CancellationTest do
       assert result.rows == [[1]]
     end
 
-    test ":infinity timeout skips cancel token entirely", %{state: state} do
+    test ":infinity timeout runs without a deadline", %{state: state} do
       query = %XqliteEcto3.Query{statement: "SELECT 1", ref: make_ref()}
 
       assert {:ok, _query, result, _state} =
@@ -346,6 +346,75 @@ defmodule XqliteEcto3.CancellationTest do
       # does not report the cancel's :error reason.
       assert {:error, %DBConnection.ConnectionError{reason: :queue_timeout}} =
                pool_exec(pool, "SELECT 1", timeout: 100)
+    end
+  end
+
+  if XqliteEcto3.Telemetry.enabled?() do
+    alias Ecto.Integration.PoolRepo
+
+    describe "a client killed while its call runs without a deadline" do
+      @endless_sql """
+      WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt)
+      SELECT count(*) FROM cnt
+      """
+
+      for {call, cache_size} <- [cached_query: 50, uncached_query: 0, stream: 50] do
+        @tag capture_log: true
+        test "#{call}: the call stops and the pool of one serves the next client" do
+          pool =
+            start_supervised!(
+              {PoolRepo,
+               name: nil,
+               pool_size: 1,
+               statement_cache_size: unquote(cache_size),
+               queue_target: 5_000,
+               queue_interval: 5_000}
+            )
+
+          PoolRepo.put_dynamic_repo(pool)
+          conn = XqliteEcto3.with_xqlite(pool, &report_progress_here/1)
+
+          handler_id = "killed-client-#{:erlang.unique_integer([:positive])}"
+          event = [:xqlite_ecto3, :disconnect]
+          :ok = :telemetry.attach(handler_id, event, &__MODULE__.forward_disconnect/4, self())
+          on_exit(fn -> :telemetry.detach(handler_id) end)
+
+          {:ok, client} =
+            Task.start(fn ->
+              PoolRepo.put_dynamic_repo(pool)
+              run_endless(unquote(call))
+            end)
+
+          assert_receive {:xqlite_progress, _count, _elapsed_ms}, 10_000
+          Process.exit(client, :kill)
+
+          assert {:ok, %{rows: [[1]]}} = PoolRepo.query("SELECT 1")
+          assert_receive {:disconnected, ^conn}, 10_000
+        end
+      end
+
+      defp report_progress_here(conn) do
+        {:ok, _handle} = Xqlite.register_progress_hook(conn, self(), every_n: 100_000)
+        conn
+      end
+
+      defp run_endless(:stream) do
+        PoolRepo.transaction(
+          fn ->
+            PoolRepo.get_dynamic_repo()
+            |> Ecto.Adapters.SQL.stream(@endless_sql, [], timeout: :infinity)
+            |> Stream.run()
+          end,
+          timeout: :infinity
+        )
+      end
+
+      defp run_endless(_query), do: PoolRepo.query!(@endless_sql, [], timeout: :infinity)
+    end
+
+    @doc false
+    def forward_disconnect(_event, _measurements, %{conn: conn}, test_pid) do
+      send(test_pid, {:disconnected, conn})
     end
   end
 

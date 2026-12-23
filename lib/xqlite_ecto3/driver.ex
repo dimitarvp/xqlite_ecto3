@@ -10,6 +10,7 @@ defmodule XqliteEcto3.Driver do
 
   defstruct [
     :conn,
+    :cancel_token,
     :transaction_status,
     :path,
     :savepoint_prefix,
@@ -73,6 +74,7 @@ defmodule XqliteEcto3.Driver do
              {:ok, diagnostics_budget_ms} <-
                validate_diagnostics_budget_ms(diagnostics_budget_ms),
              {:ok, hooks} <- validate_hooks(hooks),
+             {:ok, cancel_token} <- NIF.create_cancel_token(),
              {:ok, conn} <- open_database(database, mode) do
           # auto_vacuum only sticks while the database file has no pages;
           # journal_mode=wal below writes the header, so this must go first
@@ -98,6 +100,7 @@ defmodule XqliteEcto3.Driver do
             {:ok,
              %__MODULE__{
                conn: conn,
+               cancel_token: cancel_token,
                transaction_status: :idle,
                path: database,
                savepoint_prefix: random_savepoint_prefix(),
@@ -354,6 +357,7 @@ defmodule XqliteEcto3.Driver do
 
   @impl DBConnection
   def disconnect(err, state) do
+    NIF.cancel_operation(state.cancel_token)
     NIF.close(state.conn)
 
     emit(
@@ -884,13 +888,13 @@ defmodule XqliteEcto3.Driver do
   # is refused with the same structured reason the uncached path gives it,
   # and nothing is cached.
   defp run_statement(%{stmt_cache_size: 0} = state, sql, params, timeout) do
-    {execute_with_cancel(state.conn, sql, params, timeout), state}
+    {execute_with_cancel(state, sql, params, timeout), state}
   end
 
   defp run_statement(state, sql, params, timeout) do
     case checkout_stmt(state, sql) do
       {:ok, stmt, state} ->
-        {run_cached_stmt(state.conn, stmt, params, timeout), state}
+        {run_cached_stmt(state, stmt, params, timeout), state}
 
       {:error, reason, state} ->
         {{:error, reason}, state}
@@ -967,30 +971,18 @@ defmodule XqliteEcto3.Driver do
     end
   end
 
-  defp run_cached_stmt(conn, stmt, params, timeout) do
+  defp run_cached_stmt(%{conn: conn} = state, stmt, params, timeout) do
     case NIF.stmt_bind(stmt, params) do
       :ok ->
         total_before = conn_total_changes(conn)
-        step_to_completion(conn, stmt, total_before, timeout)
+
+        with_cancel_tokens(state, timeout, fn tokens ->
+          collect_rows(conn, stmt, total_before, tokens, [])
+        end)
 
       {:error, _} = err ->
         pristine_stmt(stmt)
         err
-    end
-  end
-
-  defp step_to_completion(conn, stmt, total_before, :infinity) do
-    collect_rows(conn, stmt, total_before, [], [])
-  end
-
-  defp step_to_completion(conn, stmt, total_before, timeout) when is_integer(timeout) do
-    {:ok, token} = NIF.create_cancel_token()
-    canceller = Cancellation.spawn_canceller(token, timeout)
-
-    try do
-      collect_rows(conn, stmt, total_before, [token], [])
-    after
-      send(canceller, :stop)
     end
   end
 
@@ -1161,7 +1153,7 @@ defmodule XqliteEcto3.Driver do
 
     span_with_stop_metadata [:xqlite_ecto3, :handle_fetch], start_md do
       result =
-        case fetch_with_cancel(cursor.handle, cursor.batch_size, timeout) do
+        case fetch_with_cancel(state, cursor, timeout) do
           {:ok, %{rows: rows}} ->
             r = %{
               columns: cursor.columns,
@@ -1190,24 +1182,15 @@ defmodule XqliteEcto3.Driver do
     end
   end
 
-  # A cancel token is spent once, so a batch cannot share one with the
+  # A deadline's token is spent once, so a batch cannot share one with the
   # batch before it. A cancel inside the fetch closes the stream; the handle
   # it leaves answers `:done` on a further fetch and `:ok` on close, so
   # `handle_deallocate/4` still runs unchanged.
-  defp fetch_with_cancel(handle, batch_size, :infinity) do
-    Xqlite.retry_busy(handle, fn -> NIF.stream_fetch(handle, batch_size) end)
-  end
-
-  defp fetch_with_cancel(handle, batch_size, timeout) when is_integer(timeout) do
-    {:ok, token} = NIF.create_cancel_token()
-    canceller = Cancellation.spawn_canceller(token, timeout)
-
-    try do
-      fetch = fn -> NIF.stream_fetch_cancellable(handle, batch_size, [token]) end
-      Xqlite.retry_busy(handle, fetch, cancel_tokens: [token])
-    after
-      send(canceller, :stop)
-    end
+  defp fetch_with_cancel(state, %{handle: handle, batch_size: batch_size}, timeout) do
+    with_cancel_tokens(state, timeout, fn tokens ->
+      fetch = fn -> NIF.stream_fetch_cancellable(handle, batch_size, tokens) end
+      Xqlite.retry_busy(handle, fetch, cancel_tokens: tokens)
+    end)
   end
 
   # A declared cursor steps its statement on the first fetch, not at declare.
@@ -1248,17 +1231,21 @@ defmodule XqliteEcto3.Driver do
     Keyword.get(opts, :max_rows, @default_stream_batch_size)
   end
 
-  defp execute_with_cancel(conn, sql, params, :infinity) do
-    Xqlite.retry_busy(conn, fn -> NIF.query_with_changes(conn, sql, params) end)
+  defp execute_with_cancel(%{conn: conn} = state, sql, params, timeout) do
+    with_cancel_tokens(state, timeout, fn tokens ->
+      execute = fn -> NIF.query_with_changes_cancellable(conn, sql, params, tokens) end
+      Xqlite.retry_busy(conn, execute, cancel_tokens: tokens)
+    end)
   end
 
-  defp execute_with_cancel(conn, sql, params, timeout) when is_integer(timeout) do
+  defp with_cancel_tokens(state, :infinity, call), do: call.([state.cancel_token])
+
+  defp with_cancel_tokens(state, timeout, call) when is_integer(timeout) do
     {:ok, token} = NIF.create_cancel_token()
     canceller = Cancellation.spawn_canceller(token, timeout)
 
     try do
-      execute = fn -> NIF.query_with_changes_cancellable(conn, sql, params, [token]) end
-      Xqlite.retry_busy(conn, execute, cancel_tokens: [token])
+      call.([token, state.cancel_token])
     after
       send(canceller, :stop)
     end
