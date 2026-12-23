@@ -299,17 +299,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was written into the expression as it was, so SQLite could not parse
   the statement and the migration failed. It is now doubled.
 
+- **A query stops when its connection is dropped.** When a client process
+  died, or its checkout expired, while its query ran, the pool waited for
+  that query to end before it could close the connection; with
+  `timeout: :infinity` that could be never, and a write kept the write
+  lock all that time. The driver now cancels the running query and closes
+  at once. A query with `timeout: :infinity` inside a `Repo.checkout/2` or
+  a `Repo.transaction/2` with a shorter `:timeout` is therefore cancelled
+  at the outer deadline and answers
+  `%DBConnection.ConnectionError{reason: :error}`.
+
 - **A column's `collation:` reaches the table.** `add :name, :string,
   collation: :nocase` was accepted and the collation left out of the SQL,
   so comparisons, ordering and unique indexes on the column followed
   `BINARY` without a word. The column now carries the `COLLATE` clause
-  from `create table`, from `alter table ... add`, and from a `modify` or
-  an `add` that goes through the table rebuild. A table migrated before
-  this keeps `BINARY`: give the column its collation with
-  `modify :name, :string, collation: :nocase` under
-  `support_alter_via_table_rebuild: true`. The rebuild rejects a table
-  that already carries a `COLLATE` clause, so rolling that `modify` back
-  raises too.
+  from `create table` and from an `add` in `alter table`. The name is
+  written quoted and as you spelled it, so a name with a hyphen or a space
+  works. A table migrated before this keeps `BINARY`; recreate it with
+  `execute/1` to give the column its collation. The table rebuild cannot
+  carry a `COLLATE` clause, so a table that holds one cannot be changed by
+  `modify`. A `modify` with `collation:`, and an `add` with one in the same
+  `alter` block as a `modify`, raise `XqliteEcto3.RebuildRefusedError`
+  before anything changes; give that `add` its own `alter` block, after
+  the one with the `modify`.
 
 - **ecto_sql 3.15 is required, and joins build on it.** Ecto 3.15 holds
   a join's `on` in another struct, so on it `Repo.all` and
@@ -1038,9 +1050,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the execute path already reports on a deadline. Before this, a slow
   batch ran to completion whatever `:timeout` said. Every batch gets its
   own deadline, so the time earlier batches took never counts against a
-  later one, and a `:timeout` on the surrounding `Repo.transaction/2`
-  still does not reach the fetches. `timeout: :infinity` fetches without
-  a deadline, as it did.
+  later one. A `:timeout` on the surrounding `Repo.transaction/2` that
+  passes during a fetch cancels that batch too, because the pool then
+  drops the connection. `timeout: :infinity` fetches without a deadline
+  of its own, as it did.
 
 - **The telemetry-disabled build runs the whole test suite.** The CI
   lane that compiles telemetry to no-ops ran one smoke file, and 24

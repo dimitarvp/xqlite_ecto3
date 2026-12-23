@@ -18,7 +18,7 @@ defmodule XqliteEcto3.ColumnNullRenderingLawTest do
   `:null` with the same line rather than with a weaker second test.
 
   `collation:` stays outside the law on purpose: its text comes from the
-  caller unquoted and may hold the token itself.
+  caller and may hold the token itself.
   """
 
   use ExUnit.Case, async: true

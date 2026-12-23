@@ -32,7 +32,9 @@ defmodule XqliteEcto3.RebuildRefusedError do
       one construct is to blame: `:check`, `:collate`, `:deferrable`,
       `:on_conflict`, `:generated_columns`, `:without_rowid`, `:strict`,
       `:primary_key`, `:unique`, `:foreign_key` or `:index`. `nil` otherwise.
-    * `column` — the column involved, or `nil`.
+    * `column` — the column involved, or `nil`. With `construct: :collate` it is
+      the column the migration gave a `collation:`; `nil` there means that the
+      table already holds a `COLLATE` clause.
     * `violations` — the `PRAGMA foreign_key_check` rows left behind, for
       `:foreign_key_violations`. `[]` for every other reason.
     * `details` — the facts that do not fit a single-value field, per reason:

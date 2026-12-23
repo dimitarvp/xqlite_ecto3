@@ -68,8 +68,7 @@ reuses a statement and steps it in 500-row batches through
 `NIF.stmt_multi_step_cancellable/3`; `finish_cached_stmt/4` then concatenates
 the batches, reads the column names, computes the changed-row count and resets
 the statement for its next use. With `statement_cache_size` at 0 it runs the
-uncached one-shot `NIF.query_with_changes_cancellable/4` — or
-`NIF.query_with_changes/3` when `:timeout` is `:infinity` — instead. SQL
+uncached one-shot `NIF.query_with_changes_cancellable/4` instead. SQL
 `stmt_prepare` refuses, several statements in one call above all, is refused
 with that reason on both paths: one call runs one statement, and neither of
 them runs.
@@ -78,7 +77,9 @@ A column-less result gets `num_rows: changes`, `rows: nil` and a pass through
 `sync_after_transaction_control/2`. An integer `:timeout` (default 15 s)
 creates a cancel token and spawns a process firing `NIF.cancel_operation/1` at
 the deadline (`spawn_canceller/2`) — the dirty NIF blocks the caller, so a
-separate process is needed.
+separate process is needed. Every call also carries the connection's own
+token, made in `connect/1` and signalled by `disconnect/2`; with `:infinity`
+it is the only one (`with_cancel_tokens/3`).
 
 ### 2. Streaming, from `Repo.stream/2` to batches
 
@@ -96,10 +97,10 @@ clamped). A failed
 `:halt` with an empty batch when the stream reports `:done`. It reads `:timeout`
 from the options DBConnection hands it — the caller's, or the repo's configured
 one — the same way `handle_execute/4` does, and `fetch_with_cancel/3` mirrors
-`execute_with_cancel/4`: `:infinity` calls `NIF.stream_fetch/2`, an integer
-creates one token, spawns a canceller for the deadline and calls
-`NIF.stream_fetch_cancellable/3`, stopping the canceller after the batch either
-way. A token is spent once, so every batch gets a fresh one and no deadline
+`execute_with_cancel/4`: both go through `with_cancel_tokens/3`, which adds a
+fresh deadline token per call when `:timeout` is an integer and stops its
+canceller either way; the batch runs `NIF.stream_fetch_cancellable/3`. A
+deadline's token is spent once, so every batch gets a fresh one and no deadline
 carries into the next batch. A cancelled batch answers
 `{:error, :operation_cancelled}`, which becomes the same
 `%DBConnection.ConnectionError{message: "query timed out"}` the execute path
@@ -271,9 +272,9 @@ a join subquery or a CTE is refused too.
 `rebuild_table/4` runs only under `support_alter_via_table_rebuild: true`. It
 resolves the table's stored spelling from `sqlite_schema`, reads
 `pragma_table_list` for the table kind and the `WITHOUT ROWID` / `STRICT`
-flags, and runs ten pre-flight checks, each raising
+flags, and runs eleven pre-flight checks, each raising
 `RebuildRefusedError` — `reason`, `table`, `construct`, `column`,
-`violations`, `details` — with nothing changed: a `references(...)` in the change set; a virtual or shadow
+`violations`, `details` — with nothing changed: a `references(...)` in the change set; a `collation:` in it; a virtual or shadow
 table; a construct no pragma exposes (`rebuild-cannot-preserve` below); a
 populated table referencing this one with a row-affecting `ON DELETE` action; a
 view or another table's trigger still naming it; the primary key removed; the
@@ -397,7 +398,7 @@ counter is `0` or `1`, not the test's nesting depth.
 | miss | prepare refuses (`:multiple_statements`, …) | that reason returned, nothing cached | `prepare_and_cache/2` |
 | hit | statement reused | key moved to head | `touch_stmt/2` |
 | over capacity | insert | tail key finalized | `evict_over_capacity/1` |
-| any | disconnect | all finalized | `NIF.close/1` from `disconnect/2` |
+| any | disconnect | all finalized | `NIF.close/1` from `disconnect/2`, after it signals the connection's cancel token |
 
 Capacity is `statement_cache_size`, default 50; `0` bypasses the cache
 entirely (`run_statement/4`). Eviction takes the last key of

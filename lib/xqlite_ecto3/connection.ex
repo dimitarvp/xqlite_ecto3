@@ -2135,12 +2135,8 @@ defmodule XqliteEcto3.Connection do
     ]
   end
 
-  @doc false
-  def collate_expr(nil), do: []
-
-  def collate_expr(name) when is_atom(name), do: name |> Atom.to_string() |> collate_expr()
-
-  def collate_expr(name), do: [" COLLATE ", String.upcase(name)]
+  defp collate_expr(nil), do: []
+  defp collate_expr(name), do: [" COLLATE ", quote_name(name)]
 
   defp null_expr(false), do: " NOT NULL"
   defp null_expr(true), do: " NULL"

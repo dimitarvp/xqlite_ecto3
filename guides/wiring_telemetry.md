@@ -100,9 +100,11 @@ is `{:disconnect, _}` carry the same connection reference. When the
 disconnect came from an operation error, the event's `:reason` is the
 wrapped `%XqliteEcto3.Error{}` and its `:type` says what failed; when
 it came from a cancel it is
-`%DBConnection.ConnectionError{reason: :error}` — indistinguishable
-from DBConnection's own checkout-deadline recycle, so use the matching
-`:stop` event's `error_reason` to tell those two apart.
+`%DBConnection.ConnectionError{reason: :error}`, and so it is when
+DBConnection recycles the connection at its own checkout deadline. That
+recycle cancels the query still running on the connection, so the
+query's `:stop` event carries the same error and does not tell the two
+apart.
 
 One disconnect has no `{:disconnect, _}` stop event to join to. When a
 callback refuses because of the connection's transaction status, its

@@ -54,7 +54,11 @@ defmodule XqliteEcto3.Migration do
   rebuild. CHECK constraints, COLLATE clauses, generated columns, `DEFERRABLE`
   foreign keys, `ON CONFLICT` clauses, and the `WITHOUT ROWID` / `STRICT` table
   options cannot be reconstructed structurally, so a rebuild of a table declaring
-  any of those refuses loudly rather than dropping them. A rebuild likewise refuses when a
+  any of those refuses loudly rather than dropping them. A column created or
+  added with `collation:` writes a COLLATE clause, so no `modify` works on its
+  table afterwards. A `modify` cannot set a collation, and an `add` that sets one
+  needs an `alter` block without a `modify`: both raise before anything changes.
+  A rebuild likewise refuses when a
   *populated* table references the rebuilt one with an `ON DELETE CASCADE`/`SET
   NULL`/`SET DEFAULT` action, since dropping the old table would fire that action
   on the referencing rows.

@@ -38,7 +38,11 @@ defmodule XqliteEcto3 do
   `ON CONFLICT` clauses, and the `WITHOUT ROWID` / `STRICT` table options cannot
   be reconstructed structurally, so a `:modify` on a table declaring any of them
   refuses loudly rather than dropping it — perform those by hand with
-  `execute/1`. A rebuild also refuses when another, *populated* table references
+  `execute/1`. A column created or added with `collation:` writes a `COLLATE`
+  clause, so no `:modify` works on its table afterwards. A `:modify` cannot set
+  a collation, and an `:add` that sets one needs an `alter` block without a
+  `:modify`: both raise before anything changes.
+  A rebuild also refuses when another, *populated* table references
   the rebuilt table with an `ON DELETE CASCADE`/`SET NULL`/`SET DEFAULT` action:
   dropping the old table would fire that action on the referencing rows, so empty
   those rows first or make the change by hand. Empty referencing tables are fine;
@@ -459,7 +463,9 @@ defmodule XqliteEcto3 do
   ## Options
 
   Forwarded to `DBConnection.run/3` — most usefully `:timeout` for the
-  checkout duration (DBConnection's default is 15 seconds).
+  checkout duration (DBConnection's default is 15 seconds). A disconnect,
+  when that time passes or the calling process dies, cannot stop SQL that
+  the callback runs on the connection it was handed.
 
   Inside `Ecto.Adapters.SQL.Sandbox` tests the handle is the sandboxed
   connection: your test's uncommitted writes are visible to it.
@@ -923,6 +929,7 @@ defmodule XqliteEcto3 do
     storage = fetch_table_storage!(meta, table, opts)
 
     refuse_reference_changes!(table, changes)
+    refuse_collation_changes!(table, changes)
     refuse_virtual_table!(table, storage)
     refuse_unpreservable_constraints!(meta, table, storage, opts)
     refuse_incoming_actions_on_populated!(meta, table, opts)
@@ -1384,6 +1391,35 @@ defmodule XqliteEcto3 do
       "rebuild cannot add or repoint a foreign key. Add the column with " <>
       "references/2 in its own alter block without any :modify (plain ALTER " <>
       "supports it), or make the change by hand with execute/1."
+  end
+
+  defp refuse_collation_changes!(table, changes) do
+    collated =
+      for {op, name, _type, opts} <- changes,
+          op in [:add, :add_if_not_exists, :modify] and opts[:collation] != nil,
+          do: {op, name}
+
+    case collated do
+      [] ->
+        :ok
+
+      [{op, column} | _rest] ->
+        remedy =
+          if op == :modify,
+            do: "Recreate the table by hand with execute/1 instead.",
+            else: "Put the #{op} in its own alter block, after the one with the modify."
+
+        raise XqliteEcto3.RebuildRefusedError,
+          reason: :unpreservable_construct,
+          table: to_string(table.name),
+          construct: :collate,
+          column: to_string(column),
+          message:
+            "cannot rebuild #{inspect(table.name)} for ALTER ... MODIFY: #{op} " <>
+              "#{inspect(column)} sets a collation, and a table that declares " <>
+              "#{unpreservable_description(:collate)} cannot be rebuilt again, so this " <>
+              "migration could not be rolled back. " <> remedy
+    end
   end
 
   # A rebuild re-emits the primary key over the key columns the change set
@@ -2425,7 +2461,6 @@ defmodule XqliteEcto3 do
       XqliteEcto3.DataType.column_type(type, opts),
       if(notnull?, do: " NOT NULL", else: ""),
       default,
-      XqliteEcto3.Connection.collate_expr(Keyword.get(opts, :collation)),
       pk_clause
     ]
   end
@@ -2439,7 +2474,6 @@ defmodule XqliteEcto3 do
       type_sql,
       if(Keyword.get(opts, :null) == false, do: " NOT NULL", else: ""),
       default_spec(Keyword.fetch(opts, :default), name, type),
-      XqliteEcto3.Connection.collate_expr(Keyword.get(opts, :collation)),
       if(Keyword.get(opts, :primary_key, false), do: " PRIMARY KEY", else: "")
     ]
   end

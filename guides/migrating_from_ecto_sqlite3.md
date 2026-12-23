@@ -7,8 +7,8 @@ The differences that matter fall into three buckets:
 
 1. **Constraint errors** change shape — from opaque strings to structured
    `%XqliteEcto3.Error{}` with typed atoms.
-2. **Cancellation semantics** change — Ecto's `:timeout` option now
-   actually cancels in-flight queries instead of letting them run out.
+2. **The error of a timed-out query** changes — from `Exqlite.Error` to
+   `%DBConnection.ConnectionError{}`. Both adapters cancel the query.
 3. **A handful of migration shapes** gain opt-in guardrails — `MODIFY
    COLUMN` becomes possible behind a config flag; `CHECK` helpers
    ship as explicit function calls.
@@ -119,18 +119,18 @@ NOT NULL: a violation raises the structured `XqliteEcto3.Error`
 Ecto has no `not_null_constraint/3` to declare, so nothing else could
 ever match. Catch it before the database with `validate_required/2`.
 
-### 3b. `:timeout` actually cancels
+### 3b. A query past its `:timeout` raises another error
 
-ecto_sqlite3 honors `:timeout` at the DBConnection layer only — if a
-slow query is already running inside SQLite, the timeout fires but the
-query keeps running until it finishes on its own. XqliteEcto3's
-cancel-token wiring aborts the in-flight query at the SQLite level.
+With ecto_sqlite3 (0.27.0, on exqlite 0.44.0) a passed `:timeout` makes
+DBConnection disconnect the connection, exqlite cancels the running query
+as part of that, and the caller gets `Exqlite.Error` "interrupted".
+XqliteEcto3 cancels the query through a cancel token of its own, and the
+caller gets `%DBConnection.ConnectionError{reason: :error}`.
 
-For most apps this is a bug fix; for some apps that were relying on
-"timeout-but-actually-finish" semantics (rare) it's a behavioural
-change. Test queries that exercise long-running operations (`SELECT`
-over large tables, recursive CTEs, unindexed `UPDATE`) if you want to
-verify.
+Code that rescues `Exqlite.Error` for a timeout has to rescue
+`DBConnection.ConnectionError` instead. With both adapters the connection
+is closed and opened again, so what lived only on it, such as a temporary
+table, is gone.
 
 ### 3c. Returned-row ordering in `insert_all`
 
@@ -352,9 +352,6 @@ None of these are required; they exist if you want them:
   `EXPLAIN (ANALYZE)`.
 - **Instant / Duration / TimestampTZ / Array** custom types under
   `XqliteEcto3.Types.*`.
-- **Per-query cancellation from any process** — the `:timeout` option
-  routes through a progress handler. A supervision tree can abort
-  stuck queries without needing the connection handle.
 
 ## Step 6 — SQLite features both adapters inherit from xqlite
 
@@ -385,7 +382,7 @@ connection's raw handle. Not unique to XqliteEcto3, but worth knowing:
 |---|---|---|
 | Adapter module | `Ecto.Adapters.SQLite3` | `XqliteEcto3` |
 | Constraint errors | strings in exception messages | `%XqliteEcto3.Error{type, details}` with a typed `details` struct |
-| `:timeout` semantics | DBConnection-layer only | DBConnection-layer AND in-flight SQLite cancellation |
+| A query past its `:timeout` | cancelled by the disconnect; `Exqlite.Error` | cancelled by its own cancel token; `%DBConnection.ConnectionError{}` |
 | `:binary_id` default storage | TEXT (36-char) | TEXT (36-char) — configurable |
 | `ALTER ... MODIFY COLUMN` | raises | opt-in table rebuild |
 | `alter table` + `timestamps()` | drops `NOT NULL`, column ends up nullable | keeps `NOT NULL`; SQLite refuses the add on a populated table |
