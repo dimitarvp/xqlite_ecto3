@@ -87,6 +87,13 @@ defmodule XqliteEcto3.MigrationHelpersTest do
     end
   end
 
+  test "both expressions are NULL for a NULL in the column" do
+    for check <- [Migration.enum_check(:value, [:active]), Migration.array_check(:value)] do
+      assert %{rows: [[1]]} =
+               TestRepo.query!("SELECT (#{check}) IS NULL FROM (SELECT NULL AS value)")
+    end
+  end
+
   describe "create constraint in a migration" do
     setup do
       Ecto.Migrator.up(TestRepo, 20_261_223_005, CheckedColumns, log: false)

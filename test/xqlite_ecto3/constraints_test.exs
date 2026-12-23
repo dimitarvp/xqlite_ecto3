@@ -227,6 +227,70 @@ defmodule XqliteEcto3.ConstraintsTest do
     assert %{rows: []} = TestRepo.query!("PRAGMA table_info(constr_migrated)")
   end
 
+  test "a CHECK without a name raises ConstraintError when the changeset declares none" do
+    assert_raise Ecto.ConstraintError, fn ->
+      %CC{} |> CC.changeset(%{value: -5, label: "negative"}) |> Repo.insert()
+    end
+  end
+
+  describe "create constraint on a table that holds rows" do
+    setup do
+      TestRepo.query!("CREATE TABLE constr_held (id INTEGER PRIMARY KEY, value INTEGER)")
+      :ok
+    end
+
+    test "rows that pass the check take the constraint" do
+      TestRepo.query!("INSERT INTO constr_held(value) VALUES (1), (2)")
+
+      assert {:ok, _} = ddl({:create, held_check()})
+      assert {:error, %XqliteEcto3.Error{type: :constraint_violation}} = insert_held(0)
+    end
+
+    test "a row that fails the check rejects the constraint" do
+      TestRepo.query!("INSERT INTO constr_held(value) VALUES (0)")
+
+      assert {:error, %XqliteEcto3.Error{type: :constraint_violation}} =
+               ddl({:create, held_check()})
+    end
+
+    # SQLite 3.53 rejects the constraint for a row whose check is NULL, although
+    # the same row is accepted once the constraint is in place.
+    test "a row whose check is NULL rejects the constraint, and is accepted after it" do
+      TestRepo.query!("INSERT INTO constr_held(value) VALUES (NULL)")
+
+      assert {:error, %XqliteEcto3.Error{type: :constraint_violation}} =
+               ddl({:create, held_check()})
+
+      TestRepo.query!("DELETE FROM constr_held")
+      assert {:ok, _} = ddl({:create, held_check()})
+      assert {:ok, _} = insert_held(nil)
+    end
+
+    test "a column the check names stays until the constraint is dropped" do
+      table = %Ecto.Migration.Table{name: "constr_held"}
+      assert {:ok, _} = ddl({:create, held_check()})
+
+      assert {:error, %XqliteEcto3.Error{type: :sqlite_failure}} =
+               ddl({:alter, table, [{:remove, :value}]})
+
+      assert {:ok, _} = ddl({:drop, held_check(), :restrict})
+      assert {:ok, _} = ddl({:alter, table, [{:remove, :value}]})
+    end
+  end
+
+  defp held_check do
+    %Ecto.Migration.Constraint{table: "constr_held", name: :value_positive, check: "value > 0"}
+  end
+
+  defp insert_held(value) do
+    TestRepo.query("INSERT INTO constr_held(value) VALUES (?1)", [value])
+  end
+
+  defp ddl(command) do
+    [statement] = XqliteEcto3.Connection.execute_ddl(command)
+    statement |> IO.iodata_to_binary() |> TestRepo.query()
+  end
+
   # ---------------------------------------------------------------------------
   # NOT NULL — surfaces the structured error; Ecto has nothing to match
   # ---------------------------------------------------------------------------
