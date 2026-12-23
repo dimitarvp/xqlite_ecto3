@@ -198,12 +198,57 @@ defmodule Bench.Setup do
     :ok
   end
 
+  @libraries [
+    :xqlite,
+    :xqlite_ecto3,
+    :ecto_sqlite3,
+    :exqlite,
+    :ecto,
+    :ecto_sql,
+    :db_connection,
+    :decimal,
+    :benchee
+  ]
+
   def versions do
     %{
       elixir: System.version(),
       otp: System.otp_release(),
-      xqlite_sqlite: Bench.XqliteRepo.query!("SELECT sqlite_version()").rows |> hd() |> hd(),
-      exqlite_sqlite: Bench.Sqlite3Repo.query!("SELECT sqlite_version()").rows |> hd() |> hd()
+      xqlite_sqlite: read_one!(Bench.XqliteRepo, "SELECT sqlite_version()"),
+      exqlite_sqlite: read_one!(Bench.Sqlite3Repo, "SELECT sqlite_version()"),
+      libraries: for(app <- @libraries, do: {app, "#{Application.spec(app, :vsn)}"})
     }
+  end
+
+  @settings [
+    :journal_mode,
+    :synchronous,
+    :cache_size,
+    :wal_autocheckpoint,
+    :foreign_keys,
+    :temp_store,
+    :mmap_size,
+    :page_size
+  ]
+
+  # `PRAGMA busy_timeout` answers 0 on both sides: each driver waits in a busy
+  # handler of its own. Only xqlite has a call that reads the wait back.
+  def pragmas_in_effect(repo) do
+    busy_timeout =
+      case repo do
+        Bench.XqliteRepo -> XqliteEcto3.with_xqlite(repo, &Xqlite.get_busy_timeout/1)
+        Bench.Sqlite3Repo -> {:configured, repo.config()[:busy_timeout]}
+      end
+
+    for(name <- @settings, do: {name, read_one!(repo, "PRAGMA #{name}")}) ++
+      [
+        pragma_busy_timeout: read_one!(repo, "PRAGMA busy_timeout"),
+        busy_timeout: busy_timeout
+      ]
+  end
+
+  defp read_one!(repo, sql) do
+    [[value]] = repo.query!(sql).rows
+    value
   end
 end

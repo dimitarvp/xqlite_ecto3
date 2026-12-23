@@ -21,13 +21,13 @@ defmodule XqliteBench.MixProject do
   # (benchmarks track main); ecto_sqlite3 comes from Hex.
   defp deps do
     [
-      {:benchee, "~> 1.3"},
-      {:ecto_sql, "~> 3.14"},
+      {:benchee, "~> 1.5"},
+      {:ecto_sql, "~> 3.15"},
       {:xqlite_ecto3, path: "..", override: true},
       {:xqlite, path: "../../xqlite", override: true},
       # needed because XQLITE_BUILD=true forces the local source build
       {:rustler, "~> 0.38.0", runtime: false},
-      {:ecto_sqlite3, "~> 0.24"}
+      {:ecto_sqlite3, "~> 0.27"}
     ]
   end
 end

@@ -6,9 +6,12 @@ xqlite from the local working copies).
 
 ```bash
 cd bench
+export XQLITE_BUILD=true MIX_ENV=prod
 mix deps.get
 mix run bench.exs
 ```
+
+`XQLITE_BUILD=true` and `config/config.exs` build both NIFs from source.
 
 Knobs: `BENCH_TIME`, `BENCH_WARMUP`, `BENCH_MEMORY_TIME` (seconds).
 
@@ -16,13 +19,15 @@ Methodology: identical schemas and pragmas on both adapters (WAL,
 synchronous NORMAL, 64 MB cache, 5 s busy timeout, autocheckpoint
 1000), file-backed databases under `bench/tmp/`, `pool_size: 1`,
 logging off, stock defaults otherwise (xqlite telemetry compiled out,
-FK diagnostics off). The bundled SQLite versions differ between the
-two libraries and are printed at startup — disclosed, not equalized.
+FK diagnostics off). The settings read back from both connections, the
+library versions and the bundled SQLite versions are printed at startup.
 
-The cancellation section is a capability demonstration, not a
-comparison: ecto_sqlite3 has no cancellation mechanism. It measures
-wall time from issuing a doomed query with a 100 ms `:timeout` until
-control returns with the query actually dead.
+Every timed function checks its own result; the calls and the failures
+are printed per scenario and side.
+
+The cancellation section measures, on both sides, the wall time from
+issuing a doomed query with a 100 ms `:timeout` until control is back,
+and the wall time of the next query on that repo.
 
 Run benchmarks ONLY on a quiet machine. Results are recorded in the
 maintainer's internal ledger before any public figures are written.
