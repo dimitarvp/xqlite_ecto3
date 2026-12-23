@@ -37,6 +37,19 @@ defmodule XqliteEcto3.ConstraintsTest do
       do: struct |> cast(attrs, [:value, :label]) |> validate_required([:label])
   end
 
+  defmodule CheckMigration do
+    use Ecto.Migration
+
+    def change do
+      create table(:constr_migrated) do
+        add(:value, :integer)
+        add(:label, :string)
+      end
+
+      create(constraint(:constr_migrated, :value_must_be_positive, check: "value > 0"))
+    end
+  end
+
   setup_all do
     create_table!(
       "constr_users",
@@ -168,8 +181,8 @@ defmodule XqliteEcto3.ConstraintsTest do
   # ---------------------------------------------------------------------------
   # Check constraint
   #
-  # SQLite reports the check expression, not a named constraint.
-  # The name in to_constraints is the expression text (e.g., "value > 0").
+  # SQLite reports a named CHECK by its name and an unnamed one by its
+  # expression text (e.g., "value > 0").
   # ---------------------------------------------------------------------------
 
   test "check_constraint on changeset catches violation" do
@@ -192,6 +205,26 @@ defmodule XqliteEcto3.ConstraintsTest do
       |> Repo.insert()
 
     assert {:ok, _} = result
+  end
+
+  test "a migration's check constraint reaches the changeset and rolls back" do
+    version = 20_261_223_001
+    assert :ok = Ecto.Migrator.up(TestRepo, version, CheckMigration, log: false)
+
+    result =
+      %CC{}
+      |> Ecto.put_meta(source: "constr_migrated")
+      |> CC.changeset(%{value: -5, label: "negative"})
+      |> check_constraint(:value, name: :value_must_be_positive)
+      |> Repo.insert()
+
+    assert {:error, changeset} = result
+    assert {_msg, opts} = changeset.errors[:value]
+    assert opts[:constraint] == :check
+    assert opts[:constraint_name] == "value_must_be_positive"
+
+    assert :ok = Ecto.Migrator.down(TestRepo, version, CheckMigration, log: false)
+    assert %{rows: []} = TestRepo.query!("PRAGMA table_info(constr_migrated)")
   end
 
   # ---------------------------------------------------------------------------

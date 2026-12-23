@@ -262,6 +262,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `:binary_id` or `:uuid` under `:binary` storage). A column, a
   parameter or a literal is still written without parentheses.
 
+- **A column's `collation:` reaches the table.** `add :name, :string,
+  collation: :nocase` was accepted and the collation left out of the SQL,
+  so comparisons, ordering and unique indexes on the column followed
+  `BINARY` without a word. The column now carries the `COLLATE` clause
+  from `create table`, from `alter table ... add`, and from a `modify` or
+  an `add` that goes through the table rebuild. A table migrated before
+  this keeps `BINARY`: give the column its collation with
+  `modify :name, :string, collation: :nocase` under
+  `support_alter_via_table_rebuild: true`. The rebuild rejects a table
+  that already carries a `COLLATE` clause, so rolling that `modify` back
+  raises too.
+
 - **ecto_sql 3.15 is required, and joins build on it.** Ecto 3.15 holds
   a join's `on` in another struct, so on it `Repo.all` and
   `Repo.delete_all` with a join raised `FunctionClauseError`, and
@@ -351,6 +363,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 ### Added
+
+- **`create constraint` and `drop constraint` work for a CHECK.**
+  `create constraint(:products, :price_positive, check: "price > 0")`
+  adds a named CHECK to a table that already exists, and
+  `check_constraint(:price, name: :price_positive)` turns its violation
+  into a changeset error. Rolling the migration back drops it. Both
+  raised `ArgumentError` before, with a text that said SQLite cannot do
+  it; the bundled SQLite can since 3.53. SQLite checks the rows the table
+  holds when the constraint is added and answers
+  `type: :constraint_violation` if one of them fails the check; SQLite
+  3.53 answers the same for a row that makes the check NULL. `exclude:`,
+  `validate: false` and `drop_if_exists constraint` still raise
+  `ArgumentError`, because SQLite has no statement for them. SQLite does
+  not drop a foreign key, a UNIQUE or a PRIMARY KEY by name and answers
+  `type: :sqlite_failure`. The table rebuild still rejects a table that
+  carries a CHECK, so put a `modify` of that table before the constraint.
 
 - **`XqliteEcto3.binary_id_storage/0`.** The one reader for `config
   :xqlite_ecto3, :binary_id_storage`, now public: the `:binary_id`

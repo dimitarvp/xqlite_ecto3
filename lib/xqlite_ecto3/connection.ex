@@ -1002,16 +1002,42 @@ defmodule XqliteEcto3.Connection do
     ]
   end
 
-  def execute_ddl({:create, %Constraint{}}) do
-    raise ArgumentError, "SQLite does not support ALTER TABLE ADD CONSTRAINT."
+  def execute_ddl({:create, %Constraint{check: check, exclude: nil, validate: true} = constraint})
+      when is_binary(check) do
+    [
+      [
+        "ALTER TABLE ",
+        quote_table(constraint.prefix, constraint.table),
+        " ADD CONSTRAINT ",
+        quote_name(constraint.name),
+        " CHECK (",
+        check,
+        ?)
+      ]
+    ]
   end
 
-  def execute_ddl({:drop, %Constraint{}, _mode}) do
-    raise ArgumentError, "SQLite does not support ALTER TABLE DROP CONSTRAINT."
+  # Ecto.Migration.constraint/3 builds these with `exclude:`, with
+  # `validate: false`, or with neither `check:` nor `exclude:`.
+  def execute_ddl({:create, %Constraint{}}) do
+    raise ArgumentError,
+          "SQLite adds only CHECK constraints to a table and always checks the rows it " <>
+            "holds: pass :check, without :exclude and without validate: false"
+  end
+
+  def execute_ddl({:drop, %Constraint{} = constraint, _mode}) do
+    [
+      [
+        "ALTER TABLE ",
+        quote_table(constraint.prefix, constraint.table),
+        " DROP CONSTRAINT ",
+        quote_name(constraint.name)
+      ]
+    ]
   end
 
   def execute_ddl({:drop_if_exists, %Constraint{}, _mode}) do
-    raise ArgumentError, "SQLite does not support ALTER TABLE DROP CONSTRAINT."
+    raise ArgumentError, "SQLite's DROP CONSTRAINT has no IF EXISTS form"
   end
 
   def execute_ddl({:rename, %Index{} = index, new_index}) do
@@ -2079,27 +2105,22 @@ defmodule XqliteEcto3.Connection do
     default = Keyword.fetch(opts, :default)
     null = Keyword.get(opts, :null)
     pk = table.primary_key != :composite and Keyword.get(opts, :primary_key, false)
-    collate = Keyword.get(opts, :collate)
-    check = Keyword.get(opts, :check)
+    collation = Keyword.get(opts, :collation)
 
     [
       default_expr(default, name, type),
       null_expr(null),
-      collate_expr(collate),
-      check_expr(check),
+      collate_expr(collation),
       pk_expr(pk, type)
     ]
   end
 
-  defp check_expr(nil), do: []
+  @doc false
+  def collate_expr(nil), do: []
 
-  defp check_expr(%{name: name, expr: expr}), do: [" CONSTRAINT ", name, " CHECK (", expr, ")"]
+  def collate_expr(name) when is_atom(name), do: name |> Atom.to_string() |> collate_expr()
 
-  defp collate_expr(nil), do: []
-
-  defp collate_expr(type) when is_atom(type), do: type |> Atom.to_string() |> collate_expr()
-
-  defp collate_expr(type), do: [" COLLATE ", String.upcase(type)]
+  def collate_expr(name), do: [" COLLATE ", String.upcase(name)]
 
   defp null_expr(false), do: " NOT NULL"
   defp null_expr(true), do: " NULL"

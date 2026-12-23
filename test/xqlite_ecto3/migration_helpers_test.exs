@@ -66,41 +66,4 @@ defmodule XqliteEcto3.MigrationHelpersTest do
       end
     end
   end
-
-  describe "integration with XqliteEcto3.Connection.execute_ddl/1" do
-    test "shape fed into :check option generates a valid CREATE TABLE statement" do
-      check = Migration.enum_check(:status, [:active, :archived])
-
-      [ddl] =
-        XqliteEcto3.Connection.execute_ddl(
-          {:create, %Ecto.Migration.Table{name: "users"},
-           [
-             {:add, :id, :serial, [primary_key: true]},
-             {:add, :status, :string, [check: check]}
-           ]}
-        )
-
-      sql = IO.iodata_to_binary(ddl)
-
-      assert sql =~
-               ~s|"status" TEXT CONSTRAINT status_enum_check CHECK (status IN ('active', 'archived'))|
-    end
-
-    test "integer-backed shape feeds the :check option too" do
-      check = Migration.enum_check(:priority, low: 1, med: 2, high: 3)
-
-      [ddl] =
-        XqliteEcto3.Connection.execute_ddl(
-          {:create, %Ecto.Migration.Table{name: "tasks"},
-           [
-             {:add, :id, :serial, [primary_key: true]},
-             {:add, :priority, :integer, [check: check]}
-           ]}
-        )
-
-      sql = IO.iodata_to_binary(ddl)
-      assert sql =~ "CHECK (priority IN (1, 2, 3))"
-      assert sql =~ "CONSTRAINT priority_enum_check"
-    end
-  end
 end

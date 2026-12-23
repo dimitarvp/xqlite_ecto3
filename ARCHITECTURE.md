@@ -251,8 +251,8 @@ grammar for, one clause per case:
 | Rejected | Because |
 | --- | --- |
 | a keyword-list `:options` on a table | no SQLite table-option grammar |
-| `{:create, %Constraint{}}` | no `ALTER TABLE ADD CONSTRAINT` |
-| `{:drop, %Constraint{}}` and its `_if_exists` twin | no `DROP CONSTRAINT` |
+| `{:create, %Constraint{}}` with `exclude:`, with `validate: false` or without `check:` | `ADD CONSTRAINT` takes only a CHECK and always checks the stored rows |
+| `{:drop_if_exists, %Constraint{}, _}` | `DROP CONSTRAINT` has no `IF EXISTS` form |
 | an index with `concurrently: true` | no concurrent index build |
 | an index with `only: true` | no inheritance, so nothing to restrict |
 | an index with a non-empty `include` | no covering-index clause |

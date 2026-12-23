@@ -32,9 +32,12 @@ defmodule XqliteEcto3.EscapeRoundtripLawTest do
        the same names and with the same counters.
     5. Violating a uniquely named index reports that index's real name on
        the error, for any table name and any index name.
-    6. A foreign-key violation reports the child table's own column names,
+    6. A row that fails a CHECK added to a table reports that constraint's
+       real name on the error, and dropping the constraint by that name
+       lets the row in, for any table name and any constraint name.
+    7. A foreign-key violation reports the child table's own column names,
        for any table and column name.
-    7. A JSON object key resolves to its value through both path forms —
+    8. A JSON object key resolves to its value through both path forms —
        the one built when the key is known while the query is compiled,
        and the one built by SQL at run time from a column value.
 
@@ -78,6 +81,7 @@ defmodule XqliteEcto3.EscapeRoundtripLawTest do
   @identifier_runs 2000
   @rebuild_runs 2000
   @unique_runs 2000
+  @check_runs 2000
   @fk_runs 2000
   @json_runs 3000
 
@@ -287,7 +291,38 @@ defmodule XqliteEcto3.EscapeRoundtripLawTest do
     end
   end
 
-  # --- 6. identifiers on the foreign-key-violation path ----------------------
+  # --- 6. identifiers on the check-violation path ----------------------------
+
+  property "a check violation reports the real constraint name" do
+    check all(
+            suffix <- exotic_identifier(),
+            name <- exotic_identifier(),
+            mode <- member_of([:restrict, :cascade]),
+            max_runs: @check_runs
+          ) do
+      table = "esc " <> suffix
+      constraint = %Ecto.Migration.Constraint{table: table, name: name, check: "v > 0"}
+
+      ddl!({:drop_if_exists, %Table{name: table}, :restrict})
+      ddl!({:create, %Table{name: table}, [{:add, :v, :integer, []}]})
+      ddl!({:create, constraint})
+
+      insert = "INSERT INTO #{quoted_table(table)} (v) VALUES (?)"
+
+      assert {:error, %Error{details: details}} = EscapeRepo.query(insert, [0])
+      assert %Constraint{subtype: :constraint_check, constraint_name: ^name} = details
+
+      EscapeRepo.query!(insert, [1])
+      ddl!({:drop, constraint, mode})
+      EscapeRepo.query!(insert, [0])
+
+      assert query_rows("SELECT v FROM #{quoted_table(table)} ORDER BY v", []) == [[0], [1]]
+
+      ddl!({:drop, %Table{name: table}})
+    end
+  end
+
+  # --- 7. identifiers on the foreign-key-violation path ----------------------
 
   # The other place a name is spliced into a pragma: the child table's name
   # goes into `PRAGMA foreign_key_list` to work out which columns the
@@ -345,7 +380,7 @@ defmodule XqliteEcto3.EscapeRoundtripLawTest do
     end
   end
 
-  # --- 7. JSON object keys ---------------------------------------------------
+  # --- 8. JSON object keys ---------------------------------------------------
 
   # Two different escapings, one law. A key known while the query is
   # compiled is escaped once, into the path literal. A key that arrives at

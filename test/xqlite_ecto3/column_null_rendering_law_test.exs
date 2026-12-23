@@ -17,8 +17,8 @@ defmodule XqliteEcto3.ColumnNullRenderingLawTest do
   what the options asked for, which covers `null: true` and an absent
   `:null` with the same line rather than with a weaker second test.
 
-  `check:` and `collate:` stay outside the law on purpose: their text comes
-  from the caller unquoted and may hold the token itself.
+  `collation:` stays outside the law on purpose: its text comes from the
+  caller unquoted and may hold the token itself.
   """
 
   use ExUnit.Case, async: true

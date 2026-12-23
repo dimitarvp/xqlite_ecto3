@@ -2425,6 +2425,7 @@ defmodule XqliteEcto3 do
       XqliteEcto3.DataType.column_type(type, opts),
       if(notnull?, do: " NOT NULL", else: ""),
       default,
+      XqliteEcto3.Connection.collate_expr(Keyword.get(opts, :collation)),
       pk_clause
     ]
   end
@@ -2438,6 +2439,7 @@ defmodule XqliteEcto3 do
       type_sql,
       if(Keyword.get(opts, :null) == false, do: " NOT NULL", else: ""),
       default_spec(Keyword.fetch(opts, :default), name, type),
+      XqliteEcto3.Connection.collate_expr(Keyword.get(opts, :collation)),
       if(Keyword.get(opts, :primary_key, false), do: " PRIMARY KEY", else: "")
     ]
   end
