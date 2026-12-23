@@ -262,6 +262,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `:binary_id` or `:uuid` under `:binary` storage). A column, a
   parameter or a literal is still written without parentheses.
 
+- **`Repo.update_all` with a join writes the rows its query selects.**
+  With an `or_where`, rows that matched it were written even when they
+  had no join partner; the join conditions now hold for every row
+  written. A left, right, full or lateral join was written as an inner
+  join, so other rows than the selected ones could change; it now
+  raises `Ecto.QueryError` and writes nothing.
+
 - **A column's `collation:` reaches the table.** `add :name, :string,
   collation: :nocase` was accepted and the collation left out of the SQL,
   so comparisons, ordering and unique indexes on the column followed

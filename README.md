@@ -462,6 +462,10 @@ from(c in Comment, join: u in User, on: u.id == c.author_id, where: is_nil(c.pos
 
 Generates `DELETE FROM comments WHERE id IN (SELECT c0.id FROM comments AS c0 INNER JOIN users AS u1 ON u1.id = c0.author_id WHERE c0.post_id IS NULL)`. Conservative: any query shape we cannot safely rewrite raises a structured `Ecto.QueryError` — no best-effort guessing.
 
+### UPDATE with JOIN
+
+`Repo.update_all` with inner and cross joins becomes `UPDATE ... FROM` and writes exactly the rows the same query selects. A left, right, full or lateral join raises `Ecto.QueryError` and writes nothing.
+
 ### Custom types
 
 All live under `XqliteEcto3.Types.*`:

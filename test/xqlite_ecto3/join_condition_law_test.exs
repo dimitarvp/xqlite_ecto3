@@ -38,7 +38,7 @@ defmodule XqliteEcto3.JoinConditionLawTest do
              ~s|UPDATE "comments" AS c0 SET "lock_version" = 2 | <>
                ~s|FROM "users" AS u1, "posts" AS p2 | <>
                ~s|WHERE (u1."id" = c0."author_id") AND (p2."id" = c0."post_id") | <>
-               ~s|AND (c0."text" IS NULL)|
+               ~s|AND ((c0."text" IS NULL))|
   end
 
   property "a join condition of a shape the adapter does not know is an error" do

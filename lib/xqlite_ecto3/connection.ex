@@ -512,9 +512,9 @@ defmodule XqliteEcto3.Connection do
         update_fields(:update, query, sources)
       end
 
-    {join, wheres} = using_join(query, :update_all, "FROM", sources)
+    {join, join_wheres} = using_join(query, :update_all, "FROM", sources)
     prefix = prefix || ["UPDATE ", from, " AS ", name, " SET "]
-    where = where(%{query | wheres: wheres ++ query.wheres}, sources)
+    where = update_where(query, join_wheres, sources)
 
     [
       cte,
@@ -1326,13 +1326,19 @@ defmodule XqliteEcto3.Connection do
 
   defp using_join(%{joins: []}, _kind, _prefix, _sources), do: {[], []}
 
-  defp using_join(%{joins: joins} = query, _kind, prefix, sources) do
+  defp using_join(%{joins: joins} = query, kind, prefix, sources) do
     froms =
       Enum.map_intersperse(joins, ", ", fn
-        %JoinExpr{qual: _qual, ix: ix, source: source} = join ->
+        %JoinExpr{qual: qual, ix: ix, source: source} = join when qual in [:inner, :cross] ->
           assert_valid_join(join, query)
           {join, name} = get_source(query, sources, ix, source)
           [join, " AS " | name]
+
+        # Ecto's left, right, full and lateral joins.
+        %JoinExpr{qual: qual} ->
+          raise Ecto.QueryError,
+            query: query,
+            message: "#{kind} supports only inner and cross joins, got: `#{inspect(qual)}`"
       end)
 
     wheres =
@@ -1398,6 +1404,20 @@ defmodule XqliteEcto3.Connection do
 
   defp where(%{wheres: wheres} = query, sources) do
     boolean(" WHERE ", wheres, sources, query)
+  end
+
+  defp update_where(query, [], sources), do: where(query, sources)
+
+  defp update_where(%{wheres: []} = query, join_wheres, sources) do
+    boolean(" WHERE ", join_wheres, sources, query)
+  end
+
+  defp update_where(%{wheres: wheres} = query, join_wheres, sources) do
+    [
+      boolean(" WHERE ", join_wheres, sources, query),
+      boolean(" AND (", wheres, sources, query),
+      ?)
+    ]
   end
 
   defp having(%{havings: havings} = query, sources) do
