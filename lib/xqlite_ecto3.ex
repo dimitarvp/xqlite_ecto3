@@ -1633,7 +1633,7 @@ defmodule XqliteEcto3 do
 
   # A modify that moves a column to another affinity makes the rebuild's
   # copy rewrite stored values through SQLite's conversion rules — the one
-  # door the parameter-binding guards never see. Toward a numeric affinity
+  # path the parameter-binding guards never see. Toward a numeric affinity
   # the rewrite can lose bytes ("007" becomes the integer 7; a 20-digit
   # decimal rounds through float64); toward TEXT it stringifies numeric
   # storage classes, silently changing ORDER BY and range comparisons.

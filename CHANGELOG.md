@@ -1373,7 +1373,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whitespace run (settled from the bundled tokenizer source), but the
   adapter's keyword scan did not — `" \vBEGIN"` through raw SQL
   opened a transaction the tracking missed, re-opening both failure
-  doors the BOM/semicolon fix closed: a silently-committing "open"
+  paths the BOM/semicolon fix closed: a silently-committing "open"
   transaction, and a healthy pooled connection destroyed by a stale
   flag.
 
@@ -1385,7 +1385,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The table rebuild refuses a `modify` that would silently rewrite
   stored values.** The rebuild's `INSERT … SELECT` converts every row
-  through SQLite's affinity rules — the one door the parameter-binding
+  through SQLite's affinity rules — the one path the parameter-binding
   guards never see — so `modify :code, :decimal` on a populated TEXT
   column silently turned `'007'` into `7` and rounded a 20-digit
   decimal through float64 while the migration reported success, and a

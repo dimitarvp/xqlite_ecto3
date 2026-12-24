@@ -1846,7 +1846,7 @@ defmodule XqliteEcto3.Connection do
 
   # A decimal that lands in expression position is written straight into the
   # SQL as a numeric literal, so it must clear the same precision guard the
-  # parameter path uses — otherwise this is a second door into the storage
+  # parameter path uses — otherwise this is a second path into the storage
   # rounding the guard exists to refuse. There is no parameter position to
   # report for an inlined value. The print limit is lifted because a value
   # the guard accepts can still be wide: ten written as 10^7000 * 10^-6999 is

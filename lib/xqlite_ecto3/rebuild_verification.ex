@@ -812,7 +812,7 @@ defmodule XqliteEcto3.RebuildVerification do
 
   # A member survives only while it is still a key member: present in the
   # plan and not de-keyed by a `modify ..., primary_key: false` (which
-  # reaches the keyless end state through a different door than :remove).
+  # reaches the keyless end state by a different path than :remove).
   defp surviving(members, planned) do
     keyed =
       planned
