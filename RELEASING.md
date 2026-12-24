@@ -2,8 +2,9 @@
 
 Pure Elixir, no native code: a release is one Hex package, and the
 repository has no release workflow — `.github/workflows/` holds `ci.yml`
-only, so pushing a tag builds nothing. The one complication is the
-dependency on xqlite, which is pre-1.0.
+and `macos.yml`, so pushing a tag runs the tests on macOS and builds
+nothing. The one complication is the dependency on xqlite, which is
+pre-1.0.
 
 ## The xqlite pin
 
@@ -91,7 +92,18 @@ git push origin main
 git push origin vX.Y.Z
 ```
 
-Nothing runs on the tag, so create the GitHub release and write its
+The tag starts `.github/workflows/macos.yml`, which runs the test suite
+on macOS every night, on every `v*` tag and by hand; `ci.yml` has no
+macOS job. The release waits for the tag's macOS run: go on only when it
+is green. GitHub can cancel a macOS job that waited for a runner before
+any step ran; rerun it with `gh run rerun <id> --failed` until every job
+has run.
+
+```bash
+gh run list --workflow=macos.yml --branch vX.Y.Z   # then gh run watch <id>
+```
+
+No workflow creates the GitHub release, so create it and write its
 body yourself. The version's CHANGELOG section is the source, and the
 CHANGELOG's own link lines already point at
 `releases/tag/vX.Y.Z`, so the release has to exist for them to resolve:
