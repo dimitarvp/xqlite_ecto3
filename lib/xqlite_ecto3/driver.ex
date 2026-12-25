@@ -51,6 +51,7 @@ defmodule XqliteEcto3.Driver do
     rich_fk_diagnostics = Keyword.get(opts, :rich_fk_diagnostics, false)
     diagnostics_budget_ms = Keyword.get(opts, :diagnostics_budget_ms, 500)
     hooks = Keyword.get(opts, :hooks, [])
+    limits = Keyword.get(opts, :limits, [])
 
     start_md = %{database: database}
 
@@ -73,12 +74,14 @@ defmodule XqliteEcto3.Driver do
              {:ok, diagnostics_budget_ms} <-
                validate_diagnostics_budget_ms(diagnostics_budget_ms),
              {:ok, hooks} <- validate_hooks(hooks),
+             {:ok, limits} <- validate_limits(limits),
              {:ok, cancel_token} <- NIF.create_cancel_token(),
              {:ok, conn} <- open_database(database, mode) do
           # auto_vacuum only sticks while the database file has no pages;
           # journal_mode=wal below writes the header, so this must go first
           # (existing databases additionally need VACUUM — SQLite semantics).
-          with {:ok, _} <- set_optional_pragma(conn, "auto_vacuum", writable(auto_vacuum, mode)),
+          with :ok <- put_limits(conn, limits),
+               {:ok, _} <- set_optional_pragma(conn, "auto_vacuum", writable(auto_vacuum, mode)),
                {:ok, _} <- set_pragma(conn, "busy_timeout", busy_timeout_ms),
                {:ok, _} <-
                  set_optional_pragma(conn, "journal_mode", writable(journal_mode, mode)),
@@ -228,6 +231,16 @@ defmodule XqliteEcto3.Driver do
     end
   end
 
+  @doc false
+  def validate_limits([]), do: {:ok, []}
+
+  # NIF.open takes no options, so xqlite judges them on a connection closed unused.
+  def validate_limits(limits) do
+    with {:ok, conn} <- Xqlite.open_in_memory(limits: limits),
+         :ok <- NIF.close(conn),
+         do: {:ok, limits}
+  end
+
   # Repo-config hook subscribers: registered NAMES (not pids — config
   # survives restarts, pids don't), resolved at connect time, installed
   # on every pooled connection. Handles are discarded — hooks live and
@@ -312,6 +325,13 @@ defmodule XqliteEcto3.Driver do
 
   defp open_database(database, :readwrite), do: NIF.open(database)
   defp open_database(database, :readonly), do: NIF.open_readonly(database)
+
+  @doc false
+  def put_limits(_conn, []), do: :ok
+
+  def put_limits(conn, [{category, value} | rest]) do
+    with {:ok, _in_force} <- Xqlite.put_limit(conn, category, value), do: put_limits(conn, rest)
+  end
 
   # Write-requiring pragmas are skipped on read-only connections: setting
   # journal_mode / auto_vacuum / wal_autocheckpoint needs write access, and
@@ -959,18 +979,16 @@ defmodule XqliteEcto3.Driver do
   end
 
   defp run_cached_stmt(%{conn: conn} = state, stmt, params, timeout) do
-    case NIF.stmt_bind(stmt, params) do
-      :ok ->
-        total_before = conn_total_changes(conn)
-
+    result =
+      with :ok <- NIF.stmt_bind(stmt, params),
+           {:ok, total_before} <- NIF.total_changes(conn) do
         with_cancel_tokens(state, timeout, fn tokens ->
           collect_rows(conn, stmt, total_before, tokens, [])
         end)
+      end
 
-      {:error, _} = err ->
-        pristine_stmt(stmt)
-        err
-    end
+    pristine_stmt(state, stmt)
+    result
   end
 
   defp collect_rows(conn, stmt, total_before, tokens, acc) do
@@ -984,7 +1002,6 @@ defmodule XqliteEcto3.Driver do
         finish_cached_stmt(conn, stmt, total_before, Enum.reverse([rows | acc]))
 
       {:error, _} = err ->
-        pristine_stmt(stmt)
         err
     end
   end
@@ -992,9 +1009,8 @@ defmodule XqliteEcto3.Driver do
   defp finish_cached_stmt(conn, stmt, total_before, row_batches) do
     names = NIF.stmt_column_names(stmt)
     changes = changes_since(conn, total_before)
-    pristine_stmt(stmt)
 
-    with {:ok, columns} <- names do
+    with {:ok, columns} <- names, {:ok, changes} <- changes do
       rows = Enum.concat(row_batches)
       {:ok, %{columns: columns, rows: rows, num_rows: length(rows), changes: changes}}
     end
@@ -1009,34 +1025,27 @@ defmodule XqliteEcto3.Driver do
   # DBConnection holds this connection exclusively for the whole
   # handle_execute call — nothing can interleave another write.
   defp changes_since(conn, total_before) do
-    if conn_total_changes(conn) == total_before do
-      0
-    else
-      conn_changes(conn)
-    end
-  end
-
-  defp conn_total_changes(conn) do
     case NIF.total_changes(conn) do
-      {:ok, n} -> n
-      {:error, _} -> 0
-    end
-  end
-
-  defp conn_changes(conn) do
-    case NIF.changes(conn) do
-      {:ok, n} -> n
-      {:error, _} -> 0
+      {:ok, ^total_before} -> {:ok, 0}
+      {:ok, _moved} -> NIF.changes(conn)
+      {:error, _} = err -> err
     end
   end
 
   # Back to a reusable state: reset the program, drop the bindings. Runs on
   # both completion and error paths so a cached statement never carries
   # stale execution state into its next use.
-  defp pristine_stmt(stmt) do
-    _ = NIF.stmt_reset(stmt)
-    _ = NIF.stmt_clear_bindings(stmt)
-    :ok
+  defp pristine_stmt(state, stmt) do
+    case NIF.stmt_reset(stmt) do
+      :ok ->
+        NIF.stmt_clear_bindings(stmt)
+
+      {:error, _} ->
+        if :ets.info(state.stmt_cache, :id) != :undefined,
+          do: :ets.match_delete(state.stmt_cache, {:_, stmt, :_})
+
+        NIF.stmt_finalize(stmt)
+    end
   end
 
   # A UNIQUE violation names only the table and columns, so the real

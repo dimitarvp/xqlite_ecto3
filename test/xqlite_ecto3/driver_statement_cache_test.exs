@@ -223,6 +223,20 @@ defmodule XqliteEcto3.DriverStatementCacheTest do
       assert %{columns: ["x", "s", "y"]} = r2
     end
 
+    test "a cached statement whose reset fails is never used again" do
+      state = seeded!()
+      sql = "SELECT x FROM t ORDER BY x"
+      {_first, state} = execute!(state, sql, [])
+      [{^sql, stmt, _last_use}] = :ets.tab2list(state.stmt_cache)
+      :ok = NIF.stmt_finalize(stmt)
+      assert {:error, :statement_finalized} = NIF.stmt_reset(stmt)
+
+      assert {:error, %XqliteEcto3.Error{type: :statement_finalized}, state} =
+               Driver.handle_execute(%Query{statement: sql}, [], [], state)
+
+      assert {%{rows: [[1], [2]]}, _state} = execute!(state, sql, [])
+    end
+
     test "a cached statement whose column comes to have a name that is no UTF-8 answers an error" do
       state = seeded!()
       {_rows, state} = execute!(state, "SELECT * FROM t", [])

@@ -29,7 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `%{column: column, message: message}`
   - `:cannot_open_database`: `%{path: path, code: code}` →
     `%{path: path, code: code, message: message}`
-  - `:cannot_execute_pragma`: `nil` → `%{pragma: name, message: message}`
+  - `:cannot_execute_pragma`: `nil` → `%{pragma: name, message: message}`,
+    with SQLite's code in `:code` when SQLite refused the PRAGMA
   - `:from_sql_conversion_failure`: `nil` →
     `%{column: column, sqlite_type: type, message: message}`
   - `:integral_value_out_of_range`: `nil` →
@@ -85,6 +86,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   says what this means for a database file whose stored views, triggers,
   checks or indexes hold such a text.
 
+- **Breaking, pre-1.0: deep SQL fails with an error, on lower limits than
+  before.** SQL that was deep enough could end the whole VM, so xqlite 0.17
+  opens every connection with four of SQLite's limits lowered. These now
+  raise `%XqliteEcto3.Error{type: :sqlite_failure}`: a `where` of about 200
+  conditions joined with `or` or `and`, a query that combines more than 120
+  selects, a `like` pattern above 2000 bytes, and a delete that cascades
+  through 100 or more levels of rows, as `on_delete: :delete_all` does on a
+  table that refers to itself. A database file whose stored definitions are
+  past a limit fails the connect with `type: :cannot_execute_pragma`. The
+  new option `:limits` raises a limit; the README's Known limitations say
+  what that risks. xqlite also runs SQLite on a large stack of its own, and
+  a call for which the system refuses that memory fails with the new
+  `type: :cannot_allocate_stack`.
+
+- **Breaking, pre-1.0: a stored view or trigger cannot call every
+  function.** xqlite 0.17 opens every connection with SQLite's setting
+  `trusted_schema` off. In views, triggers, checks, defaults, generated
+  columns and indexes SQLite then refuses each function not marked as safe
+  there: the full-text `MATCH`, `bm25`, `highlight` and `snippet`, PRAGMA
+  functions such as `pragma_table_info`, and the functions of an extension
+  you load. A statement that reaches one raises
+  `%XqliteEcto3.Error{type: :sqlite_failure}` with a message such as
+  `unsafe use of MATCH()`. In the queries you send, the same functions work
+  as before. If you trust the database's schema, set
+  `custom_pragmas: [trusted_schema: true]` in the repo configuration. The
+  README's Known limitations say how a full-text view works without it.
+
 - **Breaking, pre-1.0: a message of the `hooks:` option is `{kind, map}`,
   and the map always holds `:tag`.** xqlite 0.17 sends them that way.
   Change your listener's matches:
@@ -116,11 +144,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   has cached.** The driver kept the cache in its connection state, which
   DBConnection copies around every callback, so each cached statement
   slowed every query on that connection. The cache now lives in an ETS
-  table of its own, one per connection. In our measurement a read by
-  primary key with 49 other statements cached went from 22.4 to 10.9
-  microseconds. `:statement_cache_size`, the eviction order and the
-  telemetry events are unchanged, and there is nothing to change in your
-  code. If the process that opened a connection ends while a transaction
+  table of its own, one per connection. `:statement_cache_size`, the
+  eviction order and the telemetry events are unchanged, and there is
+  nothing to change in your code. If the process that opened a connection
+  ends while a transaction
   still runs on it, the rest of that transaction runs without the cache,
   sends no statement-cache events, and commits as before.
 
@@ -520,6 +547,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 ### Added
+
+- **The repo option `:limits`.** A keyword list such as
+  `limits: [expr_depth: 300]` sets SQLite's limits on every pooled
+  connection, as the same option of `Xqlite.open/2` does, before anything
+  reads the schema. `mix ecto.load` runs the dump under them too. An entry
+  xqlite refuses fails the connect under xqlite's own reason:
+  `:invalid_limit_category`, `:invalid_limit_value` or `:invalid_option`.
 
 - **`create constraint` and `drop constraint` work for a CHECK.**
   `create constraint(:products, :price_positive, check: "price > 0")`

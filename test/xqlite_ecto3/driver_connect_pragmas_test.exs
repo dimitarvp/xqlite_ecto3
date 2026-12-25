@@ -235,6 +235,21 @@ defmodule XqliteEcto3.DriverConnectPragmasTest do
       assert pragma!(state.conn, "cache_size") == -2_000
     end
 
+    defmodule Repo, do: use(Ecto.Repo, otp_app: :xqlite_ecto3, adapter: XqliteEcto3)
+
+    test "a stored view searches with MATCH only under trusted_schema: true" do
+      path = tmp_db!("trusted_schema")
+      start_supervised!({Repo, database: path, custom_pragmas: [trusted_schema: true]})
+      Repo.query!("CREATE VIRTUAL TABLE docs USING fts5(body)")
+      Repo.query!("CREATE VIEW hits AS SELECT count(*) FROM docs WHERE docs MATCH 'beam'")
+      assert %{rows: [[1]]} = Repo.query!("PRAGMA trusted_schema")
+      assert %{rows: [[0]]} = Repo.query!("SELECT * FROM hits")
+      :ok = stop_supervised(Repo)
+      start_supervised!({Repo, database: path})
+      refused = Repo.query("SELECT * FROM hits")
+      assert {:error, %{type: :sqlite_failure, details: %{code: 1}}} = refused
+    end
+
     test "malformed entry is a structured connect error" do
       assert {:error, %XqliteEcto3.Error{type: :invalid_custom_pragma}} =
                Driver.connect(database: tmp_db!("bad_entry"), custom_pragmas: [:oops])

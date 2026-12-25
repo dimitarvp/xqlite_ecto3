@@ -5,7 +5,9 @@ The xqlite_ecto3 adapter emits `:telemetry` events at the
 Ecto events (`[:my_app, :repo, :query]`). The lower-level xqlite
 events (`[:xqlite, :*]`) fire only for calls you make through the
 `Xqlite` module yourself — the adapter drives the NIF layer directly
-(see "Composing layers" below).
+(see "Composing layers" below). One exception: with the repo option
+`:limits` set, each connect also emits `[:xqlite, :open, :*]` for the
+in-memory connection on which xqlite checks that option.
 
 Like the underlying xqlite library, telemetry is **compile-time
 opt-in**. When disabled (the default), no `:telemetry` calls exist

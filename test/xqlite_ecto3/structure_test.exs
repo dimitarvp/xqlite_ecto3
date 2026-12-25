@@ -117,6 +117,23 @@ defmodule XqliteEcto3.StructureTest do
              XqliteEcto3.structure_load("priv", database: db, dump_path: dump_path)
   end
 
+  test "structure_load runs under the limits of the configuration" do
+    dump_path = unique_path("struct_load_limits") <> ".sql"
+    db = unique_path("struct_load_limits") <> ".db"
+    on_exit(fn -> Enum.each([dump_path, db], &File.rm/1) end)
+    check = Enum.map_join(1..300, " OR ", &"x = #{&1}")
+    File.write!(dump_path, "CREATE TABLE deep (x INTEGER, CHECK (#{check}));")
+    config = [database: db, dump_path: dump_path]
+
+    assert {:error, _reason} = XqliteEcto3.structure_load("priv", config)
+
+    assert {:error, {:invalid_limit_category, :expr_dept}} =
+             XqliteEcto3.structure_load("priv", [limits: [expr_dept: 400]] ++ config)
+
+    assert {:ok, ^dump_path} =
+             XqliteEcto3.structure_load("priv", [limits: [expr_depth: 400]] ++ config)
+  end
+
   test "structure_load waits for another connection's write lock" do
     db = unique_path("struct_load_locked") <> ".db"
     dump_path = unique_path("struct_load_locked") <> ".sql"

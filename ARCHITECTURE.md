@@ -66,8 +66,9 @@ only stamps a `make_ref()`), `DBConnection.Query.encode/3` (flow 3), and
 `run_statement/4` picks one of two paths. With the cache on it prepares or
 reuses a statement and steps it in 500-row batches through
 `NIF.stmt_multi_step_cancellable/3`; `finish_cached_stmt/4` then concatenates
-the batches, reads the column names, computes the changed-row count and resets
-the statement for its next use. With `statement_cache_size` at 0 it runs the
+the batches, reads the column names and computes the changed-row count, and
+`pristine_stmt/2` resets the statement for its next use, whatever the run
+answered. With `statement_cache_size` at 0 it runs the
 uncached one-shot `NIF.query_with_changes_cancellable/4` instead. SQL
 `stmt_prepare` refuses, several statements in one call above all, is refused
 with that reason on both paths: one call runs one statement, and neither of
@@ -220,7 +221,10 @@ pool size: Ecto's own default of 10 is already merged into the options
 by the time they arrive.
 `Driver.connect/1` validates every pragma-bound value first — SQLite's pragma
 parser silently picks a default for an unrecognized value, so this layer is the
-only one that says no — then opens the database and applies pragmas in a fixed
+only one that says no — and has xqlite judge `:limits` on an in-memory
+connection (`validate_limits/1`), so a refusal is xqlite's own reason. Then it
+opens the database, sets the limits (`put_limits/2`, first, because SQLite reads
+the schema under them) and applies pragmas in a fixed
 order: `auto_vacuum` (before anything writes a page), `busy_timeout`,
 `journal_mode`, `foreign_keys`, `cache_size`, `synchronous`, `temp_store`,
 `wal_autocheckpoint`, `mmap_size`, and `custom_pragmas` last so explicit
@@ -398,6 +402,7 @@ counter is `0` or `1`, not the test's nesting depth.
 | miss | prepare refuses (`:multiple_statements`, …) | that reason returned, nothing cached | `prepare_and_cache/2` |
 | hit | statement reused | last use renewed | `touch_stmt/2` |
 | over capacity | insert | the row used longest ago deleted, its statement finalized | `evict_over_capacity/1` |
+| cached | its reset after a run fails | taken out and finalized, the next run prepares it again | `pristine_stmt/2` |
 | any | disconnect | all finalized, table deleted | `disconnect/2`, after it signals the connection's cancel token |
 | any | the connection's process ends without a disconnect | table gone with its owner | the Erlang VM |
 | table gone | a caller that still holds the connection runs a statement | runs uncached, no cache event | `run_statement/4` |

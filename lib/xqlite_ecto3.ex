@@ -696,22 +696,24 @@ defmodule XqliteEcto3 do
 
     case File.read(path) do
       {:ok, sql} ->
-        load_structure(database, path, sql)
+        load_structure(database, Keyword.get(config, :limits, []), path, sql)
 
       {:error, reason} ->
         {:error, "Could not read #{path}: #{inspect(reason)}"}
     end
   end
 
-  defp load_structure(database, path, sql) do
-    case XqliteNIF.open(database) do
-      {:ok, conn} -> run_structure_batch(conn, path, sql)
-      {:error, reason} -> {:error, reason}
-    end
+  defp load_structure(database, limits, path, sql) do
+    with {:ok, limits} <- XqliteEcto3.Driver.validate_limits(limits),
+         {:ok, conn} <- XqliteNIF.open(database),
+         do: run_structure_batch(conn, limits, path, sql)
   end
 
-  defp run_structure_batch(conn, path, sql) do
-    result = Xqlite.execute_batch(conn, sql)
+  defp run_structure_batch(conn, limits, path, sql) do
+    result =
+      with :ok <- XqliteEcto3.Driver.put_limits(conn, limits),
+           do: Xqlite.execute_batch(conn, sql)
+
     closed = XqliteNIF.close(conn)
 
     with :ok <- result, :ok <- closed do
