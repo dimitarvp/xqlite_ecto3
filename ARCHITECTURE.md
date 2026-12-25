@@ -394,16 +394,19 @@ counter is `0` or `1`, not the test's nesting depth.
 
 | State | Event | Next | Moved by |
 | --- | --- | --- | --- |
-| miss | prepare succeeds | cached, key at head | `insert_stmt/3` |
+| miss | prepare succeeds | cached, last use set | `insert_stmt/3` |
 | miss | prepare refuses (`:multiple_statements`, …) | that reason returned, nothing cached | `prepare_and_cache/2` |
-| hit | statement reused | key moved to head | `touch_stmt/2` |
-| over capacity | insert | tail key finalized | `evict_over_capacity/1` |
-| any | disconnect | all finalized | `NIF.close/1` from `disconnect/2`, after it signals the connection's cancel token |
+| hit | statement reused | last use renewed | `touch_stmt/2` |
+| over capacity | insert | the row used longest ago deleted, its statement finalized | `evict_over_capacity/1` |
+| any | disconnect | all finalized, table deleted | `disconnect/2`, after it signals the connection's cancel token |
+| any | the connection's process ends without a disconnect | table gone with its owner | the Erlang VM |
+| table gone | a caller that still holds the connection runs a statement | runs uncached, no cache event | `run_statement/4` |
 
 Capacity is `statement_cache_size`, default 50; `0` bypasses the cache
-entirely (`run_statement/4`). Eviction takes the last key of
-`stmt_cache_keys`, which `touch_stmt/2` and `insert_stmt/3` keep in
-most-recently-used order.
+entirely (`run_statement/4`). The cache is one ETS table per connection,
+made in `connect/1`, with a row of SQL text, statement and last use per
+statement. The driver's state holds only the table's reference, because
+DBConnection copies the whole state around every callback.
 
 ## Shared facts with consumers
 

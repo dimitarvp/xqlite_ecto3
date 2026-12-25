@@ -14,12 +14,11 @@ defmodule XqliteEcto3.Driver do
     :transaction_status,
     :path,
     :savepoint_prefix,
+    :stmt_cache,
     savepoint: 0,
     default_transaction_mode: :immediate,
     rich_fk_diagnostics: false,
     diagnostics_budget_ms: 500,
-    stmt_cache: %{},
-    stmt_cache_keys: [],
     stmt_cache_size: 50
   ]
 
@@ -107,6 +106,8 @@ defmodule XqliteEcto3.Driver do
                default_transaction_mode: txn_mode,
                rich_fk_diagnostics: rich_fk_diagnostics,
                diagnostics_budget_ms: diagnostics_budget_ms,
+               # Goes when this process ends, even while a caller still runs on the connection.
+               stmt_cache: :ets.new(__MODULE__, [:public]),
                stmt_cache_size: stmt_cache_size
              }}
           else
@@ -355,6 +356,7 @@ defmodule XqliteEcto3.Driver do
   def disconnect(err, state) do
     NIF.cancel_operation(state.cancel_token)
     NIF.close(state.conn)
+    if :ets.info(state.stmt_cache, :id) != :undefined, do: :ets.delete(state.stmt_cache)
 
     emit(
       [:xqlite_ecto3, :disconnect],
@@ -680,10 +682,8 @@ defmodule XqliteEcto3.Driver do
     started_at_ms = System.monotonic_time(:millisecond)
 
     span_with_stop_metadata [:xqlite_ecto3, :handle_execute], start_md do
-      {exec_result, state} = run_statement(state, sql, params, timeout)
-
       result =
-        case exec_result do
+        case run_statement(state, sql, params, timeout) do
           {:ok, %{columns: [], changes: changes} = result} ->
             {:ok, query, %{result | num_rows: changes, rows: nil},
              sync_after_transaction_control(state, sql)}
@@ -884,40 +884,37 @@ defmodule XqliteEcto3.Driver do
   # is refused with the same structured reason the uncached path gives it,
   # and nothing is cached.
   defp run_statement(%{stmt_cache_size: 0} = state, sql, params, timeout) do
-    {execute_with_cancel(state, sql, params, timeout), state}
+    execute_with_cancel(state, sql, params, timeout)
   end
 
   defp run_statement(state, sql, params, timeout) do
-    case checkout_stmt(state, sql) do
-      {:ok, stmt, state} ->
-        {run_cached_stmt(state, stmt, params, timeout), state}
+    case :ets.info(state.stmt_cache, :size) do
+      :undefined ->
+        execute_with_cancel(state, sql, params, timeout)
 
-      {:error, reason, state} ->
-        {{:error, reason}, state}
+      cached_count ->
+        with {:ok, stmt} <- checkout_stmt(state, sql, cached_count) do
+          run_cached_stmt(state, stmt, params, timeout)
+        end
     end
   end
 
-  defp checkout_stmt(state, sql) do
-    case Map.fetch(state.stmt_cache, sql) do
-      {:ok, stmt} ->
+  defp checkout_stmt(state, sql, cached_count) do
+    case :ets.lookup(state.stmt_cache, sql) do
+      [{^sql, stmt, _last_use}] ->
         emit(
           [:xqlite_ecto3, :statement_cache, :hit],
-          %{
-            monotonic_time: System.monotonic_time(:nanosecond),
-            cached_count: map_size(state.stmt_cache)
-          },
+          %{monotonic_time: System.monotonic_time(:nanosecond), cached_count: cached_count},
           %{conn: state.conn, sql: sql}
         )
 
-        {:ok, stmt, touch_stmt(state, sql)}
+        touch_stmt(state, sql)
+        {:ok, stmt}
 
-      :error ->
+      [] ->
         emit(
           [:xqlite_ecto3, :statement_cache, :miss],
-          %{
-            monotonic_time: System.monotonic_time(:nanosecond),
-            cached_count: map_size(state.stmt_cache)
-          },
+          %{monotonic_time: System.monotonic_time(:nanosecond), cached_count: cached_count},
           %{conn: state.conn, sql: sql}
         )
 
@@ -926,44 +923,36 @@ defmodule XqliteEcto3.Driver do
   end
 
   defp prepare_and_cache(state, sql) do
-    case Xqlite.retry_busy(state.conn, fn -> NIF.stmt_prepare(state.conn, sql) end) do
-      {:ok, stmt} -> {:ok, stmt, insert_stmt(state, sql, stmt)}
-      {:error, reason} -> {:error, reason, state}
+    prepare = fn -> NIF.stmt_prepare(state.conn, sql) end
+
+    with {:ok, stmt} <- Xqlite.retry_busy(state.conn, prepare) do
+      insert_stmt(state, sql, stmt)
+      {:ok, stmt}
     end
   end
 
   defp touch_stmt(state, sql) do
-    %{state | stmt_cache_keys: [sql | List.delete(state.stmt_cache_keys, sql)]}
+    :ets.update_element(state.stmt_cache, sql, {3, System.unique_integer([:monotonic])})
   end
 
   defp insert_stmt(state, sql, stmt) do
-    state = %{
-      state
-      | stmt_cache: Map.put(state.stmt_cache, sql, stmt),
-        stmt_cache_keys: [sql | state.stmt_cache_keys]
-    }
-
+    :ets.insert(state.stmt_cache, {sql, stmt, System.unique_integer([:monotonic])})
     evict_over_capacity(state)
   end
 
   defp evict_over_capacity(state) do
-    if map_size(state.stmt_cache) > state.stmt_cache_size do
-      {evicted_key, kept_keys} = List.pop_at(state.stmt_cache_keys, -1)
-      {stmt, cache} = Map.pop(state.stmt_cache, evicted_key)
+    cached_count = :ets.info(state.stmt_cache, :size)
+
+    if cached_count > state.stmt_cache_size do
+      [{sql, stmt, _last_use} | _] = state.stmt_cache |> :ets.tab2list() |> List.keysort(2)
+      :ets.delete(state.stmt_cache, sql)
       _ = NIF.stmt_finalize(stmt)
 
       emit(
         [:xqlite_ecto3, :statement_cache, :evicted],
-        %{
-          monotonic_time: System.monotonic_time(:nanosecond),
-          cached_count: map_size(state.stmt_cache)
-        },
-        %{conn: state.conn, sql: evicted_key}
+        %{monotonic_time: System.monotonic_time(:nanosecond), cached_count: cached_count},
+        %{conn: state.conn, sql: sql}
       )
-
-      %{state | stmt_cache: cache, stmt_cache_keys: kept_keys}
-    else
-      state
     end
   end
 

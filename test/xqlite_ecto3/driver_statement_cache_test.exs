@@ -30,11 +30,11 @@ defmodule XqliteEcto3.DriverStatementCacheTest do
 
       {r1, state} = execute!(state, "SELECT x FROM t ORDER BY x", [])
       assert %{rows: [[1], [2]], num_rows: 2} = r1
-      assert map_size(state.stmt_cache) == 1
+      assert :ets.info(state.stmt_cache, :size) == 1
 
       {r2, state} = execute!(state, "SELECT x FROM t ORDER BY x", [])
       assert %{rows: [[1], [2]], num_rows: 2} = r2
-      assert map_size(state.stmt_cache) == 1
+      assert :ets.info(state.stmt_cache, :size) == 1
     end
 
     test "rebinding across reuses respects new params" do
@@ -62,7 +62,7 @@ defmodule XqliteEcto3.DriverStatementCacheTest do
 
       {r1, state} = execute!(state, "SELECT x FROM t ORDER BY x", [])
       assert %{rows: [[1], [2]]} = r1
-      assert map_size(state.stmt_cache) == 0
+      assert :ets.info(state.stmt_cache, :size) == 0
     end
 
     test "DDL after a DML through the cache reports zero, not the stale change count" do
@@ -176,10 +176,10 @@ defmodule XqliteEcto3.DriverStatementCacheTest do
       {_r, state} = execute!(state, "SELECT 2", [])
       {_r, state} = execute!(state, "SELECT 3", [])
 
-      assert map_size(state.stmt_cache) == 2
-      refute Map.has_key?(state.stmt_cache, "SELECT 1")
-      assert Map.has_key?(state.stmt_cache, "SELECT 2")
-      assert Map.has_key?(state.stmt_cache, "SELECT 3")
+      assert :ets.info(state.stmt_cache, :size) == 2
+      refute :ets.member(state.stmt_cache, "SELECT 1")
+      assert :ets.member(state.stmt_cache, "SELECT 2")
+      assert :ets.member(state.stmt_cache, "SELECT 3")
     end
 
     test "a cache hit refreshes recency" do
@@ -191,9 +191,9 @@ defmodule XqliteEcto3.DriverStatementCacheTest do
       {_r, state} = execute!(state, "SELECT 1", [])
       {_r, state} = execute!(state, "SELECT 3", [])
 
-      assert Map.has_key?(state.stmt_cache, "SELECT 1")
-      refute Map.has_key?(state.stmt_cache, "SELECT 2")
-      assert Map.has_key?(state.stmt_cache, "SELECT 3")
+      assert :ets.member(state.stmt_cache, "SELECT 1")
+      refute :ets.member(state.stmt_cache, "SELECT 2")
+      assert :ets.member(state.stmt_cache, "SELECT 3")
     end
   end
 
@@ -208,7 +208,7 @@ defmodule XqliteEcto3.DriverStatementCacheTest do
       assert {:error, %XqliteEcto3.Error{type: :multiple_statements}, state} =
                Driver.handle_execute(query, [], [], state)
 
-      assert map_size(state.stmt_cache) == 0
+      assert :ets.info(state.stmt_cache, :size) == 0
     end
 
     test "schema changes between reuses do not poison the cached statement" do
@@ -253,7 +253,7 @@ defmodule XqliteEcto3.DriverStatementCacheTest do
                Driver.handle_execute(query, [], [], state)
 
       assert {:ok, %{rows: [[0]]}} = NIF.query(state.conn, "SELECT count(*) FROM pair", [])
-      assert map_size(state.stmt_cache) == 0
+      assert :ets.info(state.stmt_cache, :size) == 0
 
       oneshot = seeded!(statement_cache_size: 0)
       {:ok, _} = NIF.execute(oneshot.conn, "CREATE TABLE pair (n INTEGER)", [])
@@ -262,6 +262,22 @@ defmodule XqliteEcto3.DriverStatementCacheTest do
                Driver.handle_execute(query, [], [], oneshot)
 
       assert {:ok, %{rows: [[0]]}} = NIF.query(oneshot.conn, "SELECT count(*) FROM pair", [])
+    end
+
+    test "statements whose cache table is gone answer what an uncached run answers" do
+      gone = seeded!()
+      uncached = seeded!(statement_cache_size: 0)
+      sql = "SELECT x, s FROM t ORDER BY x"
+      {_rows, gone} = execute!(gone, sql, [])
+      true = :ets.delete(gone.stmt_cache)
+
+      {first, gone} = execute!(gone, sql, [])
+      assert %{rows: [[1, "one"], [2, "two"]]} = first
+      {second, _gone} = execute!(gone, "UPDATE t SET s = 'both'", [])
+
+      {expected_first, uncached} = execute!(uncached, sql, [])
+      {expected_second, _uncached} = execute!(uncached, "UPDATE t SET s = 'both'", [])
+      assert {first, second} == {expected_first, expected_second}
     end
 
     test "a query timeout still cancels through the cached path" do
@@ -353,14 +369,34 @@ defmodule XqliteEcto3.DriverStatementCacheTest do
     end
   end
 
-  defp start_repo!(repo, cache_size) do
+  # The caller holds the connection for the whole transaction, so it runs on
+  # after the process that opened the connection, and its cache table, are gone.
+  @tag :capture_log
+  test "a transaction whose connection process has ended still commits its writes" do
+    repo = start_repo!(CachingRepo, 50, connection_listeners: [self()])
+    assert_receive {:connected, process}, 30_000
+    ref = Process.monitor(process)
+
+    assert {:ok, %{num_rows: 1}} =
+             repo.transaction(fn ->
+               repo.query!("INSERT INTO ms_rows VALUES (?1)", [1])
+               Process.exit(process, :kill)
+               assert_receive {:DOWN, ^ref, :process, ^process, :killed}, 30_000
+               repo.query!("INSERT INTO ms_rows VALUES (?1)", [2])
+             end)
+
+    assert %{rows: [[1], [2]]} = repo.query!("SELECT n FROM ms_rows ORDER BY n")
+  end
+
+  defp start_repo!(repo, cache_size, opts \\ []) do
     db =
       Path.join(
         System.tmp_dir!(),
         "xqlite_ecto3_stmt_cache_#{:erlang.unique_integer([:positive])}.db"
       )
 
-    start_supervised!({repo, database: db, pool_size: 1, statement_cache_size: cache_size})
+    config = [database: db, pool_size: 1, statement_cache_size: cache_size] ++ opts
+    start_supervised!({repo, config})
     repo.query!("CREATE TABLE ms_rows (n INTEGER)")
 
     on_exit(fn ->

@@ -112,6 +112,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [its list](https://www.sqlite.org/lang_mathfunc.html)) work in SQL, so
   in a `fragment/1` too.
 
+- **A query costs the same however many prepared statements its connection
+  has cached.** The driver kept the cache in its connection state, which
+  DBConnection copies around every callback, so each cached statement
+  slowed every query on that connection. The cache now lives in an ETS
+  table of its own, one per connection. In our measurement a read by
+  primary key with 49 other statements cached went from 22.4 to 10.9
+  microseconds. `:statement_cache_size`, the eviction order and the
+  telemetry events are unchanged, and there is nothing to change in your
+  code. If the process that opened a connection ends while a transaction
+  still runs on it, the rest of that transaction runs without the cache,
+  sends no statement-cache events, and commits as before.
+
 - **Breaking, pre-1.0: `XqliteEcto3.Migration.enum_check/4` and
   `array_check/3` take the table and return the whole constraint.** They
   returned a map for the `:check` option of `add/3`, and ecto_sql 3.15
