@@ -37,7 +37,7 @@ defmodule XqliteEcto3.URL do
       busy_timeout = <non-negative integer ms>
       cache_size = <32-bit integer, negative = KB>
       wal_autocheckpoint = <non-negative 32-bit integer pages>
-      mmap_size = <integer bytes, 0 to 2147418112>
+      mmap_size = <integer bytes, 0 to 68719476736>
 
   ### Pool and DBConnection tuning
 
@@ -179,7 +179,7 @@ defmodule XqliteEcto3.URL do
             {:cont, {:ok, [{atom_key, coerced} | acc]}}
 
           {:error, inner} ->
-            {:halt, {:error, {:invalid_option, key, inner}}}
+            {:halt, {:error, {:invalid_option, %{key: key, reason: inner}}}}
         end
 
       :error ->
@@ -221,7 +221,7 @@ defmodule XqliteEcto3.URL do
 
   defp coerce(value, :mmap_bytes, _) do
     with {:ok, n} <- parse_non_neg_integer(value) do
-      if n <= 0x7FFF0000, do: {:ok, n}, else: {:error, :out_of_range}
+      if n <= 68_719_476_736, do: {:ok, n}, else: {:error, :out_of_range}
     end
   end
 

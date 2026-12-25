@@ -20,6 +20,11 @@ defmodule XqliteEcto3.ObservabilityTest do
       assert {:ok, :none} = XqliteEcto3.txn_state(ObsRepo)
     end
 
+    test "txn_state on a name that is no database, and on the empty name, answers its error" do
+      assert {:error, {:no_such_database, "nope"}} = XqliteEcto3.txn_state(ObsRepo, "nope")
+      assert {:error, {:invalid_db_name, ""}} = XqliteEcto3.txn_state(ObsRepo, "")
+    end
+
     test "connection_stats returns integer counters and the pending-violation flag" do
       assert {:ok, stats} = XqliteEcto3.connection_stats(ObsRepo)
       {deferred_fks?, counters} = Map.pop!(stats, :deferred_fks?)
@@ -37,13 +42,32 @@ defmodule XqliteEcto3.ObservabilityTest do
       {:ok, 0} = NIF.execute(state.conn, "CREATE TABLE t (id INTEGER PRIMARY KEY)", [])
       {:ok, 1} = NIF.execute(state.conn, "INSERT INTO t VALUES (7)", [])
 
-      assert_receive {:xqlite_update, :insert, "main", "t", 7}
+      assert_receive {:xqlite_update, %{action: :insert, db_name: "main", table: "t", rowid: 7}}
     end
 
-    test "progress hook accepts every_n and delivers ticks" do
+    @tag :tmp_dir
+    test "a message holds the tag its entry gives, and nil where it gives none", ctx do
+      Process.register(self(), :xq_obs_tag_listener)
+      kinds = [:update, :wal, :commit, :rollback]
+
+      hooks =
+        Enum.map(kinds, &{&1, :xq_obs_tag_listener}) ++
+          Enum.map(kinds, &{&1, {:xq_obs_tag_listener, tag: :writer}})
+
+      state = connect!(database: Path.join(ctx.tmp_dir, "tags.db"), hooks: hooks)
+
+      for sql <- ["CREATE TABLE t (x)", "BEGIN", "INSERT INTO t VALUES (7)", "ROLLBACK"],
+          do: {:ok, _} = NIF.execute(state.conn, sql, [])
+
+      for kind <- [:xqlite_update, :xqlite_wal, :xqlite_commit, :xqlite_rollback],
+          tag <- [nil, :writer],
+          do: assert_receive({^kind, %{tag: ^tag}})
+    end
+
+    test "progress hook accepts every_n and a tag and delivers ticks" do
       Process.register(self(), :xq_obs_progress_listener)
 
-      state = connect!(hooks: [progress: {:xq_obs_progress_listener, every_n: 1}])
+      state = connect!(hooks: [progress: {:xq_obs_progress_listener, every_n: 1, tag: :ticks}])
 
       {:ok, _} =
         NIF.query(
@@ -53,7 +77,7 @@ defmodule XqliteEcto3.ObservabilityTest do
           []
         )
 
-      assert_receive {:xqlite_progress, _count, _elapsed_ms}
+      assert_receive {:xqlite_progress, %{tag: :ticks, ticks: ticks}} when is_integer(ticks)
     end
 
     test "unregistered subscriber name is a structured connect error" do
@@ -81,7 +105,7 @@ defmodule XqliteEcto3.ObservabilityTest do
       ObsRepo.query!("CREATE TABLE t (id INTEGER PRIMARY KEY)")
       ObsRepo.query!("INSERT INTO t VALUES (42)")
 
-      assert_receive {:xqlite_update, :insert, "main", "t", 42}
+      assert_receive {:xqlite_update, %{action: :insert, db_name: "main", table: "t", rowid: 42}}
     end
   end
 end

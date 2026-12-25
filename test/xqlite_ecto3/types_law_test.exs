@@ -314,16 +314,13 @@ defmodule XqliteEcto3.TypesLawTest do
     end
   end
 
-  # Negative zero is the one float whose identity the NUMERIC column does not
-  # keep: it stores as the integer 0 and reads back as positive zero. The two
-  # still compare equal with `==`, which is why the property above passes, so
-  # the sign loss is pinned here on its own.
-  test "negative zero reads back as positive zero" do
+  # The property above compares with `==`, which takes both zeros for equal,
+  # so the sign is pinned here on its own.
+  test "negative zero keeps its sign" do
     {loaded, stored} = written_back_with_stored(:float_field, -0.0)
 
-    assert loaded == 0.0
-    assert Float.to_string(loaded) == "0.0"
-    assert stored == 0
+    assert Float.to_string(loaded) == "-0.0"
+    assert Float.to_string(stored) == "-0.0"
   end
 
   # --- 3. strings and binaries -----------------------------------------------

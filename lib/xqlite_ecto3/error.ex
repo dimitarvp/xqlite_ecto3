@@ -42,12 +42,16 @@ defmodule XqliteEcto3.Error do
       (`type: :invalid_parameter_count`) → `details` is
       `%{expected: n, provided: m}`: how many parameters the statement
       declares and how many were given.
-    * A parameter SQLite would not take (`type: :unsupported_atom`,
-      `:invalid_parameter_name`, `:duplicate_parameter_name`), or a
-      `custom_pragmas` name no PRAGMA can have (`:invalid_pragma_name`)
-      → `details` is `%{token: token}`: the atom, the parameter name or
-      the PRAGMA name's bytes, which the message repeats inside a
-      sentence naming what was wrong with it.
+    * An atom parameter other than `nil`, `true` and `false`
+      (`type: :unsupported_atom`) → `details` is `%{position: n,
+      atom: atom}`: the parameter's one-based position in the list and
+      the atom as it was given.
+    * A parameter name SQLite would not take
+      (`type: :invalid_parameter_name`, `:duplicate_parameter_name`), or
+      a `custom_pragmas` name no PRAGMA can have
+      (`:invalid_pragma_name`) → `details` is `%{token: token}`: the
+      parameter name or the PRAGMA name's bytes, which the message
+      repeats inside a sentence naming what was wrong with it.
     * A `:max_rows` that is not a batch size
       (`type: :invalid_batch_size`) → `details` is
       `%{provided: value, minimum: 1}`: the value as it was given and
@@ -56,9 +60,11 @@ defmodule XqliteEcto3.Error do
       (`type: :invalid_blob_bytes`) → `details` is `%{position: n,
       type: t}`: the parameter's one-based position in the list and the
       type of what was found in `bytes`.
-    * A reason whose payload is a map (`:missing_parameter`,
-      `:value_too_large`, `:integer_out_of_range`, …) → `details`
-      is that map as the library sent it; `message` renders the reason.
+    * Any other reason whose payload is a map (`:read_only_database`,
+      `:too_big`, `:utf8_error`, `:missing_parameter`, …) → `details`
+      is that map as xqlite sent it, with the keys that
+      `t:Xqlite.error_reason/0` lists. `message` is the map's `:message`
+      where it has one, and otherwise renders the reason.
     * Every other reason (`:connection_closed`, `:cannot_execute`,
       `:query_many_unsupported`, …) → `details` is `nil`; the tag
       reaches `type` and the reason's own payload, if it has one, is
@@ -211,14 +217,15 @@ defmodule XqliteEcto3.Error do
           Constraint.t()
           | SqliteFailure.t()
           | Input.t()
-          | %{extended_code: integer()}
-          | %{column: integer()}
-          | %{path: String.t(), code: integer()}
+          | %{code: integer(), message: String.t()}
+          | %{column: non_neg_integer(), message: String.t()}
+          | %{path: String.t(), code: integer(), message: String.t()}
           | %{key: atom(), value: term()}
           | %{name: String.t()}
           | %{lock: String.t()}
           | %{provided: term(), minimum: pos_integer()}
           | %{position: pos_integer(), type: atom()}
+          | %{position: pos_integer(), atom: atom()}
           | %{optional(atom()) => term()}
           | nil
 
@@ -259,18 +266,13 @@ defmodule XqliteEcto3.Error do
 
   @name_tags [:no_such_table, :no_such_index, :table_exists, :index_exists]
 
-  @token_tags [
-    :unsupported_atom,
-    :invalid_parameter_name,
-    :duplicate_parameter_name,
-    :invalid_pragma_name
-  ]
+  @token_tags [:invalid_parameter_name, :duplicate_parameter_name, :invalid_pragma_name]
 
   @doc """
   Wraps an error reason into an `XqliteEcto3.Error` exception.
   """
   @spec wrap(term()) :: t()
-  def wrap({:constraint_violation, subtype, %{} = d}) do
+  def wrap({:constraint_violation, %{kind: subtype} = d}) do
     %__MODULE__{
       message: Map.get(d, :message, ""),
       type: :constraint_violation,
@@ -287,7 +289,7 @@ defmodule XqliteEcto3.Error do
     }
   end
 
-  def wrap({:sqlite_failure, code, extended_code, msg}) when is_binary(msg) or is_nil(msg) do
+  def wrap({:sqlite_failure, %{code: code, extended_code: extended_code, message: msg}}) do
     %__MODULE__{
       message: sqlite_failure_message(msg),
       type: :sqlite_failure,
@@ -306,21 +308,6 @@ defmodule XqliteEcto3.Error do
         offset: Map.get(d, :offset)
       }
     }
-  end
-
-  def wrap({tag, extended_code, msg})
-      when tag in [:read_only_database, :schema_changed, :authorization_denied, :too_big] and
-             is_integer(extended_code) and is_binary(msg) do
-    %__MODULE__{message: msg, type: tag, details: %{extended_code: extended_code}}
-  end
-
-  def wrap({:utf8_error, column, msg}) when is_integer(column) and is_binary(msg) do
-    %__MODULE__{message: msg, type: :utf8_error, details: %{column: column}}
-  end
-
-  def wrap({:cannot_open_database, path, code, msg})
-      when is_binary(path) and is_integer(code) and is_binary(msg) do
-    %__MODULE__{message: msg, type: :cannot_open_database, details: %{path: path, code: code}}
   end
 
   def wrap({tag, {key, value}}) when tag in @connect_refusal_tags do
@@ -366,33 +353,28 @@ defmodule XqliteEcto3.Error do
     }
   end
 
+  def wrap({:unsupported_atom, %{position: position, atom: atom}}) do
+    %__MODULE__{
+      message: "parameter #{position} is #{inspect(atom)}, an atom no SQLite storage class holds",
+      type: :unsupported_atom,
+      details: %{position: position, atom: atom}
+    }
+  end
+
   def wrap({tag, msg})
       when is_atom(tag) and is_binary(msg) and tag not in @connect_refusal_tags do
     %__MODULE__{message: msg, type: tag}
   end
 
-  def wrap({tag, %{message: msg} = details})
-      when tag in [:database_busy, :database_locked] and is_binary(msg) do
+  def wrap({tag, %{message: msg} = details}) when is_atom(tag) and is_binary(msg) do
     %__MODULE__{message: msg, type: tag, details: details}
   end
 
-  # A tagged reason whose payload is not a plain message (integers, atoms,
-  # maps, nested tuples) still carries a meaningful tag — keep it as `type`
-  # so callers can classify it, with the full shape preserved in the message.
-  # Bounded to the arities the reason union actually uses (2–4 elements).
   def wrap({tag, %{} = details} = reason) when is_atom(tag) do
     %__MODULE__{message: inspect(reason), type: tag, details: details}
   end
 
   def wrap({tag, _} = reason) when is_atom(tag) do
-    %__MODULE__{message: inspect(reason), type: tag}
-  end
-
-  def wrap({tag, _, _} = reason) when is_atom(tag) do
-    %__MODULE__{message: inspect(reason), type: tag}
-  end
-
-  def wrap({tag, _, _, _} = reason) when is_atom(tag) do
     %__MODULE__{message: inspect(reason), type: tag}
   end
 
@@ -411,9 +393,6 @@ defmodule XqliteEcto3.Error do
   defp name_message(:no_such_index, name), do: "no such index: " <> name
   defp name_message(:table_exists, name), do: "table " <> name <> " already exists"
   defp name_message(:index_exists, name), do: "index " <> name <> " already exists"
-
-  defp token_message(:unsupported_atom, token),
-    do: "no SQLite storage class holds the atom :" <> token
 
   defp token_message(:invalid_parameter_name, token),
     do: "the statement declares no parameter named " <> token

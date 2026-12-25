@@ -198,7 +198,7 @@ defmodule XqliteEcto3.Driver do
     do: {:error, {:invalid_wal_autocheckpoint, {:wal_autocheckpoint, other}}}
 
   defp validate_mmap_size(nil), do: {:ok, nil}
-  defp validate_mmap_size(bytes) when bytes in 0..0x7FFF0000, do: {:ok, bytes}
+  defp validate_mmap_size(bytes) when bytes in 0..68_719_476_736, do: {:ok, bytes}
   defp validate_mmap_size(other), do: {:error, {:invalid_mmap_size, {:mmap_size, other}}}
 
   # Not a pragma — a struct pattern match consumes it, so any value other
@@ -229,7 +229,7 @@ defmodule XqliteEcto3.Driver do
   # survives restarts, pids don't), resolved at connect time, installed
   # on every pooled connection. Handles are discarded — hooks live and
   # die with the connection.
-  @config_hook_kinds [:update, :wal, :commit, :rollback]
+  @config_hook_kinds [:update, :wal, :commit, :rollback, :progress]
 
   defp register_config_hooks(conn, hooks) do
     Enum.reduce_while(hooks, :ok, fn entry, :ok ->
@@ -242,27 +242,14 @@ defmodule XqliteEcto3.Driver do
 
   defp register_config_hook(conn, {kind, name})
        when kind in @config_hook_kinds and is_atom(name) do
-    with {:ok, pid} <- resolve_hook_subscriber(name),
-         {:ok, _handle} <- register_hook_kind(conn, kind, pid) do
-      :ok
-    end
+    register_config_hook(conn, {kind, {name, []}})
   end
 
-  defp register_config_hook(conn, {:progress, name}) when is_atom(name) do
-    register_config_hook(conn, {:progress, {name, []}})
-  end
-
-  defp register_config_hook(conn, {:progress, {name, opts}})
-       when is_atom(name) and is_list(opts) do
-    with :ok <- validate_progress_opts(opts),
+  defp register_config_hook(conn, {kind, {name, opts}})
+       when kind in @config_hook_kinds and is_atom(name) and is_list(opts) do
+    with :ok <- validate_hook_opts(kind, opts),
          {:ok, pid} <- resolve_hook_subscriber(name),
-         {:ok, _handle} <-
-           NIF.register_progress_hook(
-             conn,
-             pid,
-             Keyword.get(opts, :every_n, 1000),
-             progress_tag(Keyword.get(opts, :tag))
-           ) do
+         {:ok, _handle} <- register_hook_kind(kind, conn, pid, opts) do
       :ok
     end
   end
@@ -271,37 +258,46 @@ defmodule XqliteEcto3.Driver do
 
   defp resolve_hook_subscriber(name) do
     case Process.whereis(name) do
-      nil -> {:error, {:hook_subscriber_not_registered, {:hooks, name}}}
-      pid -> {:ok, pid}
+      pid when is_pid(pid) ->
+        {:ok, pid}
+
+      other when is_nil(other) or is_port(other) ->
+        {:error, {:hook_subscriber_not_registered, {:hooks, name}}}
     end
   end
 
-  defp register_hook_kind(conn, :update, pid), do: NIF.register_update_hook(conn, pid)
-  defp register_hook_kind(conn, :wal, pid), do: NIF.register_wal_hook(conn, pid)
-  defp register_hook_kind(conn, :commit, pid), do: NIF.register_commit_hook(conn, pid)
-  defp register_hook_kind(conn, :rollback, pid), do: NIF.register_rollback_hook(conn, pid)
+  defp register_hook_kind(:update, conn, pid, opts),
+    do: Xqlite.register_update_hook(conn, pid, opts)
+
+  defp register_hook_kind(:wal, conn, pid, opts), do: Xqlite.register_wal_hook(conn, pid, opts)
+
+  defp register_hook_kind(:commit, conn, pid, opts),
+    do: Xqlite.register_commit_hook(conn, pid, opts)
+
+  defp register_hook_kind(:rollback, conn, pid, opts),
+    do: Xqlite.register_rollback_hook(conn, pid, opts)
+
+  defp register_hook_kind(:progress, conn, pid, opts),
+    do: Xqlite.register_progress_hook(conn, pid, opts)
 
   # A raise out of connect/1 crashes the connection process instead of
   # returning the structured error DBConnection retries with backoff — a
   # misconfigured hook took a whole repo supervision tree down in
-  # milliseconds. Every progress option is validated to a refusal in the
-  # same tag-tuple family as the connect validators; unknown keys refuse
-  # too (a typo would otherwise silently mean the default), and a
-  # non-keyword opts list refuses instead of silently meaning defaults.
-  defp validate_progress_opts(opts) do
-    if Keyword.keyword?(opts) do
-      Enum.reduce_while(opts, :ok, fn
-        {:every_n, n}, :ok when n in 1..4_294_967_295 -> {:cont, :ok}
-        {:tag, t}, :ok when is_atom(t) -> {:cont, :ok}
-        {key, value}, :ok -> {:halt, {:error, {:invalid_hook_option, {key, value}}}}
-      end)
+  # milliseconds. So every option is judged here, before xqlite sees it.
+  defp validate_hook_opts(kind, opts) do
+    with true <- Keyword.keyword?(opts),
+         [] <- Enum.reject(opts, &hook_option?(kind, &1)),
+         [] <- opts -- Keyword.new(opts) do
+      :ok
     else
-      {:error, {:invalid_hook_config, {:hooks, {:progress, opts}}}}
+      false -> {:error, {:invalid_hook_config, {:hooks, {kind, opts}}}}
+      [refused | _] -> {:error, {:invalid_hook_option, refused}}
     end
   end
 
-  defp progress_tag(nil), do: nil
-  defp progress_tag(tag) when is_atom(tag), do: Atom.to_string(tag)
+  defp hook_option?(_kind, {:tag, tag}), do: is_atom(tag)
+  defp hook_option?(:progress, {:every_n, n}), do: n in 1..4_294_967_295
+  defp hook_option?(_kind, _option), do: false
 
   defp validate_transaction_mode(mode) when mode in [:deferred, :immediate, :exclusive] do
     {:ok, mode}

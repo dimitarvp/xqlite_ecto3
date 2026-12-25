@@ -54,7 +54,10 @@ defmodule XqliteEcto3.URLTest do
     end
 
     test "atom_enum: rejects unknown atom" do
-      assert {:error, %URLError{reason: {:invalid_option, "journal_mode", {:not_in_enum, _}}}} =
+      assert {:error,
+              %URLError{
+                reason: {:invalid_option, %{key: "journal_mode", reason: {:not_in_enum, _}}}
+              }} =
                URL.parse("sqlite:///x?journal_mode=bogus")
     end
 
@@ -73,7 +76,8 @@ defmodule XqliteEcto3.URLTest do
     end
 
     test "boolean: rejects garbage" do
-      assert {:error, %URLError{reason: {:invalid_option, "foreign_keys", :not_a_boolean}}} =
+      assert {:error,
+              %URLError{reason: {:invalid_option, %{key: "foreign_keys", reason: :not_a_boolean}}}} =
                URL.parse("sqlite:///x?foreign_keys=maybe")
     end
 
@@ -83,12 +87,14 @@ defmodule XqliteEcto3.URLTest do
     end
 
     test "integer: rejects non-integer" do
-      assert {:error, %URLError{reason: {:invalid_option, "cache_size", :not_an_integer}}} =
+      assert {:error,
+              %URLError{reason: {:invalid_option, %{key: "cache_size", reason: :not_an_integer}}}} =
                URL.parse("sqlite:///x?cache_size=big")
     end
 
     test "non_neg_integer: rejects negative" do
-      assert {:error, %URLError{reason: {:invalid_option, "mmap_size", :negative_value}}} =
+      assert {:error,
+              %URLError{reason: {:invalid_option, %{key: "mmap_size", reason: :negative_value}}}} =
                URL.parse("sqlite:///x?mmap_size=-1")
     end
 
@@ -98,17 +104,24 @@ defmodule XqliteEcto3.URLTest do
     end
 
     test "rejects `infinity` — the driver refuses it at connect" do
-      assert {:error, %URLError{reason: {:invalid_option, "busy_timeout", :not_an_integer}}} =
+      assert {:error,
+              %URLError{
+                reason: {:invalid_option, %{key: "busy_timeout", reason: :not_an_integer}}
+              }} =
                URL.parse("sqlite:///x?busy_timeout=infinity")
     end
 
     test "timeout: rejects negative integer" do
-      assert {:error, %URLError{reason: {:invalid_option, "busy_timeout", :negative_value}}} =
+      assert {:error,
+              %URLError{
+                reason: {:invalid_option, %{key: "busy_timeout", reason: :negative_value}}
+              }} =
                URL.parse("sqlite:///x?busy_timeout=-1")
     end
 
     test "rejects values past int32 max — connect would refuse them" do
-      assert {:error, %URLError{reason: {:invalid_option, "busy_timeout", :out_of_range}}} =
+      assert {:error,
+              %URLError{reason: {:invalid_option, %{key: "busy_timeout", reason: :out_of_range}}}} =
                URL.parse("sqlite:///x?busy_timeout=2147483648")
     end
 
@@ -117,11 +130,16 @@ defmodule XqliteEcto3.URLTest do
             {"cache_size", "2147483648"},
             {"cache_size", "-2147483649"},
             {"wal_autocheckpoint", "2147483648"},
-            {"mmap_size", "2147418113"}
+            {"mmap_size", "68719476737"}
           ] do
-        assert {:error, %URLError{reason: {:invalid_option, ^key, :out_of_range}}} =
+        assert {:error, %URLError{reason: {:invalid_option, %{key: ^key, reason: :out_of_range}}}} =
                  URL.parse("sqlite:///x?#{key}=#{value}")
       end
+    end
+
+    test "takes the largest mmap_size SQLite keeps" do
+      assert {:ok, opts} = URL.parse("sqlite:///x?mmap_size=68719476736")
+      assert opts[:mmap_size] == 68_719_476_736
     end
   end
 
@@ -132,7 +150,8 @@ defmodule XqliteEcto3.URLTest do
     end
 
     test "pool_size rejects negative" do
-      assert {:error, %URLError{reason: {:invalid_option, "pool_size", :negative_value}}} =
+      assert {:error,
+              %URLError{reason: {:invalid_option, %{key: "pool_size", reason: :negative_value}}}} =
                URL.parse("sqlite:///x?pool_size=-1")
     end
 
@@ -161,7 +180,10 @@ defmodule XqliteEcto3.URLTest do
     end
 
     test "queue_target rejects negative" do
-      assert {:error, %URLError{reason: {:invalid_option, "queue_target", :negative_value}}} =
+      assert {:error,
+              %URLError{
+                reason: {:invalid_option, %{key: "queue_target", reason: :negative_value}}
+              }} =
                URL.parse("sqlite:///x?queue_target=-10")
     end
 
@@ -243,7 +265,7 @@ defmodule XqliteEcto3.URLTest do
             {:unsupported_scheme, "http"},
             {:unsupported_host, "foo.example"},
             {:unknown_option, "nope"},
-            {:invalid_option, "foreign_keys", :not_a_boolean}
+            {:invalid_option, %{key: "foreign_keys", reason: :not_a_boolean}}
           ] do
         msg = Exception.message(%URLError{url: "sqlite:///x", reason: reason})
         assert is_binary(msg)

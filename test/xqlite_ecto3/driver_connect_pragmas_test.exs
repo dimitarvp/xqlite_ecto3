@@ -30,12 +30,12 @@ defmodule XqliteEcto3.DriverConnectPragmasTest do
           database: tmp_db!("opts"),
           auto_vacuum: :full,
           wal_autocheckpoint: 250,
-          mmap_size: 1_048_576
+          mmap_size: 68_719_476_736
         )
 
       assert pragma!(state.conn, "auto_vacuum") == 1
       assert pragma!(state.conn, "wal_autocheckpoint") == 250
-      assert pragma!(state.conn, "mmap_size") == 1_048_576
+      assert pragma!(state.conn, "mmap_size") == 68_719_476_736
     end
 
     test "absent optional pragmas leave SQLite defaults untouched" do
@@ -122,7 +122,7 @@ defmodule XqliteEcto3.DriverConnectPragmasTest do
         {:wal_autocheckpoint, -1, :invalid_wal_autocheckpoint},
         {:wal_autocheckpoint, 2_147_483_648, :invalid_wal_autocheckpoint},
         {:mmap_size, 1.5, :invalid_mmap_size},
-        {:mmap_size, 0x7FFF0001, :invalid_mmap_size},
+        {:mmap_size, 68_719_476_737, :invalid_mmap_size},
         {:rich_fk_diagnostics, "true", :invalid_rich_fk_diagnostics},
         {:rich_fk_diagnostics, 1, :invalid_rich_fk_diagnostics},
         {:diagnostics_budget_ms, -1, :invalid_diagnostics_budget_ms},
@@ -260,7 +260,7 @@ defmodule XqliteEcto3.DriverConnectPragmasTest do
 
       assert {:ok, %{rows: [[7]]}} = NIF.query(state.conn, "SELECT x FROM t", [])
 
-      assert {:error, {:read_only_database, _code, _msg}} =
+      assert {:error, {:read_only_database, %{}}} =
                NIF.execute(state.conn, "INSERT INTO t(x) VALUES (8)", [])
 
       assert pragma!(state.conn, "journal_mode") == "wal"

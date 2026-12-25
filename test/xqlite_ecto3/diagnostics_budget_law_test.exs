@@ -509,8 +509,8 @@ defmodule XqliteEcto3.DiagnosticsBudgetLawTest do
 
   defp replay(conn, budget, remaining_ms \\ :infinity) do
     FkDiagnostics.wrap_with_replay(
-      {:constraint_violation, :constraint_foreign_key,
-       %{message: "FOREIGN KEY constraint failed"}},
+      {:constraint_violation,
+       %{kind: :constraint_foreign_key, message: "FOREIGN KEY constraint failed"}},
       conn,
       "INSERT INTO bud_children (id, p_id) VALUES (7, 999)",
       [],
@@ -521,8 +521,13 @@ defmodule XqliteEcto3.DiagnosticsBudgetLawTest do
 
   defp unique_error do
     Error.wrap(
-      {:constraint_violation, :constraint_unique,
-       %{message: "UNIQUE constraint failed: bud_items.v", table: "bud_items", columns: ["v"]}}
+      {:constraint_violation,
+       %{
+         kind: :constraint_unique,
+         message: "UNIQUE constraint failed: bud_items.v",
+         table: "bud_items",
+         columns: ["v"]
+       }}
     )
   end
 

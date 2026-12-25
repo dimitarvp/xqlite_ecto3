@@ -246,7 +246,7 @@ defmodule XqliteEcto3.DecimalPrecision do
   # What a SELECT returns after NUMERIC affinity stores the bound float.
   # SQLite demotes an integral REAL STRICTLY inside int64 range to an
   # INTEGER, which reads back with its exact digits; int64's own lower
-  # limit is a float64 exactly and stays REAL. Everything else reads
+  # limit is a float64 exactly and is demoted too. Everything else reads
   # back through the same shortest-representation printing the :decimal
   # loader uses. Comparing against the shortest printing alone is not enough:
   # it can echo the original digits even after the float rounded, while the
@@ -256,7 +256,7 @@ defmodule XqliteEcto3.DecimalPrecision do
   def stored_decimal(f) do
     t = trunc(f)
 
-    if t + 0.0 == f and t > @int64_min and t < @int64_max do
+    if t + 0.0 == f and t >= @int64_min and t < @int64_max do
       Decimal.new(t)
     else
       Decimal.from_float(f)
@@ -275,7 +275,7 @@ defmodule XqliteEcto3.DecimalPrecisionError do
   not survive the float64 round-trip. `value` carries the offending
   `Decimal`, `index` its 1-based parameter position (`nil` for a value
   written straight into the SQL), and `reason` which of five things is
-  wrong with it — see `t:XqliteEcto3.DecimalPrecision.refusal/0`. Callers
+  wrong with it, one of the atoms `t:t/0` lists. Callers
   pattern-match on those instead of parsing the message.
   """
 
@@ -284,7 +284,7 @@ defmodule XqliteEcto3.DecimalPrecisionError do
   @type t :: %__MODULE__{
           value: Decimal.t(),
           index: pos_integer() | nil,
-          reason: XqliteEcto3.DecimalPrecision.refusal()
+          reason: :precision | :above_float64_range | :below_float64_range | :nan | :infinity
         }
 
   # The refused values include the ones no written-out form can hold — an

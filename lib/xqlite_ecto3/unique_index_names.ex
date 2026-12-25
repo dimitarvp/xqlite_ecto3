@@ -18,13 +18,13 @@ defmodule XqliteEcto3.UniqueIndexNames do
   1. `SELECT schema FROM pragma_table_list WHERE name = ?` — which
      database holds the violated table. No row means the name the
      message was split into is not a table at all; more than one row
-     means an attached database or the temp schema holds a table of
+     means an attached database or the temp database holds a table of
      the same name, and an unqualified pragma could answer for the
-     wrong one (`{:unavailable, {:ambiguous_schema, schemas}}`)
-  2. `PRAGMA <schema>.index_list(<table>)` — every index on the table,
+     wrong one (`{:unavailable, {:ambiguous_database, db_names}}`)
+  2. `PRAGMA <db_name>.index_list(<table>)` — every index on the table,
      with its unique flag and its origin: `"c"` for `CREATE INDEX`,
      `"u"` for a table-level `UNIQUE`, `"pk"` for the primary key
-  3. `PRAGMA <schema>.index_info(<index>)` — the indexed columns, in
+  3. `PRAGMA <db_name>.index_info(<index>)` — the indexed columns, in
      index order
 
   A unique index whose columns match the violated columns exactly is
@@ -42,7 +42,7 @@ defmodule XqliteEcto3.UniqueIndexNames do
   table from `sqlite_schema`, its columns from `PRAGMA index_info` —
   every one of them `nil`, since an indexed expression has no column
   name — and the table's other unique indexes from `PRAGMA
-  index_list`. Only the `main` schema is searched on this path.
+  index_list`. Only the `main` database is searched on this path.
 
   ## When the lookup will not name one index
 
@@ -80,7 +80,7 @@ defmodule XqliteEcto3.UniqueIndexNames do
   lookup counts the separators the parsed table and columns account
   for — one `"."` per column, one `", "` between each pair — and
   refuses to read anything when the count does not match, or when the
-  parsed table exists in no schema: `{:unavailable,
+  parsed table exists in no database: `{:unavailable,
   {:unparseable_violation_table, message}}`. This is conservative in
   both directions: a column name holding a `"."` degrades a parse that
   happened to be right. What it does not catch is a double
@@ -111,7 +111,7 @@ defmodule XqliteEcto3.UniqueIndexNames do
   A unique index over a column whose name holds a `"."` makes the
   message come apart wrongly, so nothing is read at all. A TEMP table
   sharing the violated table's name makes the first read answer two
-  schemas, so the lookup stops there, one read in.
+  databases, so the lookup stops there, one read in.
 
   None of that bounds a single read: when another process holds a
   write lock on a rollback-journal database, a read waits for it in the
@@ -302,9 +302,9 @@ defmodule XqliteEcto3.UniqueIndexNames do
   defp candidates(conn, table, columns, message, budget_ms) do
     started_at_ms = System.monotonic_time(:millisecond)
 
-    case violated_schema(conn, table, columns, message) do
-      {:ok, schema, reads} ->
-        read = %{conn: conn, schema: schema, columns: columns, budget_ms: budget_ms}
+    case violated_db_name(conn, table, columns, message) do
+      {:ok, db_name, reads} ->
+        read = %{conn: conn, db_name: db_name, columns: columns, budget_ms: budget_ms}
         listed_indexes(read, table, started_at_ms, reads)
 
       {:error, reason, reads} ->
@@ -314,16 +314,16 @@ defmodule XqliteEcto3.UniqueIndexNames do
 
   # A message that does not come apart is refused before anything is
   # read, so it is the one outcome that carries no read at all.
-  defp violated_schema(conn, table, columns, message) do
+  defp violated_db_name(conn, table, columns, message) do
     case parseable?(message, columns) do
-      true -> schema_read(conn, table, message)
+      true -> db_name_read(conn, table, message)
       false -> {:error, {:unparseable_violation_table, message}, 0}
     end
   end
 
-  defp schema_read(conn, table, message) do
-    case table_schema(conn, table, message) do
-      {:ok, schema} -> {:ok, schema, 1}
+  defp db_name_read(conn, table, message) do
+    case table_db_name(conn, table, message) do
+      {:ok, db_name} -> {:ok, db_name, 1}
       {:error, reason} -> {:error, reason, 1}
     end
   end
@@ -344,24 +344,24 @@ defmodule XqliteEcto3.UniqueIndexNames do
     length(parts) - 1
   end
 
-  defp table_schema(conn, table, message) do
+  defp table_db_name(conn, table, message) do
     case read(conn, "SELECT schema FROM pragma_table_list WHERE name = ?", [table]) do
-      {:ok, %{rows: rows}} -> one_schema(schema_names(rows), message)
+      {:ok, %{rows: rows}} -> one_db_name(db_names(rows), message)
       {:error, _reason} = err -> err
     end
   end
 
-  defp schema_names(rows), do: Enum.flat_map(rows, &schema_name/1)
+  defp db_names(rows), do: Enum.flat_map(rows, &db_name/1)
 
-  defp schema_name([schema | _rest]) when is_binary(schema), do: [schema]
-  defp schema_name(_row), do: []
+  defp db_name([db_name | _rest]) when is_binary(db_name), do: [db_name]
+  defp db_name(_row), do: []
 
-  defp one_schema([schema], _message), do: {:ok, schema}
-  defp one_schema([], message), do: {:error, {:unparseable_violation_table, message}}
-  defp one_schema(schemas, _message), do: {:error, {:ambiguous_schema, schemas}}
+  defp one_db_name([db_name], _message), do: {:ok, db_name}
+  defp one_db_name([], message), do: {:error, {:unparseable_violation_table, message}}
+  defp one_db_name(db_names, _message), do: {:error, {:ambiguous_database, db_names}}
 
   defp listed_indexes(read, table, started_at_ms, reads) do
-    case unique_indexes(read.conn, read.schema, table) do
+    case unique_indexes(read.conn, read.db_name, table) do
       {:ok, names} -> capped_matching_indexes(names, read, started_at_ms, reads + 1)
       {:error, _reason} = err -> {err, reads + 1}
     end
@@ -381,7 +381,7 @@ defmodule XqliteEcto3.UniqueIndexNames do
 
   # The read tally rides along with the result so the span can report
   # how many pragma reads the lookup really made before it stopped —
-  # the schema read and the index_list read included.
+  # the db_name read and the index_list read included.
   defp matching_indexes(names, read, started_at_ms, reads) do
     {result, index_reads} =
       Enum.reduce_while(names, {{:ok, @no_candidates}, reads}, fn name, acc ->
@@ -404,7 +404,7 @@ defmodule XqliteEcto3.UniqueIndexNames do
   end
 
   defp counted_match(read, name, acc, index_reads) do
-    case budgeted_match(read.conn, read.schema, read.columns, name, acc) do
+    case budgeted_match(read.conn, read.db_name, read.columns, name, acc) do
       {:cont, result} -> {:cont, {result, index_reads + 1}}
       {:halt, result} -> {:halt, {result, index_reads + 1}}
     end
@@ -418,8 +418,8 @@ defmodule XqliteEcto3.UniqueIndexNames do
   # real index always has rows; an indexed expression's rows carry a
   # nil column name, not zero rows.)
   @doc false
-  def budgeted_match(conn, schema, columns, name, acc) do
-    case index_columns(conn, schema, name) do
+  def budgeted_match(conn, db_name, columns, name, acc) do
+    case index_columns(conn, db_name, name) do
       {:ok, ^columns} -> {:cont, {:ok, matched(acc, name)}}
       {:ok, []} -> {:halt, {:error, {:index_vanished, name}}}
       {:ok, other_columns} -> {:cont, {:ok, unmatched(acc, name, other_columns)}}
@@ -531,8 +531,8 @@ defmodule XqliteEcto3.UniqueIndexNames do
     end
   end
 
-  defp unique_indexes(conn, schema, table) do
-    sql = "PRAGMA #{quote_ident(schema)}.index_list(#{quote_ident(table)})"
+  defp unique_indexes(conn, db_name, table) do
+    sql = "PRAGMA #{quote_ident(db_name)}.index_list(#{quote_ident(table)})"
 
     case read(conn, sql, []) do
       {:ok, %{rows: rows}} -> {:ok, Enum.flat_map(rows, &unique_index/1)}
@@ -548,8 +548,8 @@ defmodule XqliteEcto3.UniqueIndexNames do
 
   defp unique_index(_row), do: []
 
-  defp index_columns(conn, schema, index_name) do
-    sql = "PRAGMA #{quote_ident(schema)}.index_info(#{quote_ident(index_name)})"
+  defp index_columns(conn, db_name, index_name) do
+    sql = "PRAGMA #{quote_ident(db_name)}.index_info(#{quote_ident(index_name)})"
 
     case read(conn, sql, []) do
       {:ok, %{rows: rows}} -> {:ok, ordered_columns(rows)}

@@ -327,14 +327,14 @@ defmodule XqliteEcto3 do
   call inside `Repo.transaction/2` on a plain pool — like
   `with_xqlite/3` it needs a checkout while the transaction already
   holds one; there, call `XqliteNIF.txn_state/2` on the connection you
-  already hold. `schema` names an attached database (default
+  already hold. `db_name` names a database of the connection (default
   `"main"`); `:all` answers the highest state over every attached
   database.
   """
   @spec txn_state(module() | pid(), String.t() | :all) ::
           {:ok, :none | :read | :write} | {:error, term()}
-  def txn_state(repo, schema \\ "main") do
-    with_xqlite(repo, fn conn -> XqliteNIF.txn_state(conn, schema) end)
+  def txn_state(repo, db_name \\ "main") do
+    with_xqlite(repo, fn conn -> XqliteNIF.txn_state(conn, db_name) end)
   end
 
   @doc """
@@ -429,7 +429,7 @@ defmodule XqliteEcto3 do
   `Xqlite` function that runs SQL waits, in the calling process, as the
   busy timeout says, or as a retry policy (`Xqlite.set_busy_policy/2`)
   says while one is installed; a busy observer
-  (`Xqlite.register_busy_observer/2`) hears every wait and changes none
+  (`Xqlite.register_busy_observer/3`) hears every wait and changes none
   of it. `PRAGMA busy_timeout` read through SQL answers 0 on every
   connection, the same read-back caveat `PRAGMA wal_autocheckpoint`
   has; `Xqlite.get_busy_timeout/1` reads the wait the connection keeps.
@@ -591,8 +591,11 @@ defmodule XqliteEcto3 do
     directory = Path.dirname(database)
 
     case File.mkdir_p(directory) do
-      :ok -> create_empty_database(database)
-      {:error, reason} -> {:error, {:cannot_create_directory, directory, reason}}
+      :ok ->
+        create_empty_database(database)
+
+      {:error, reason} ->
+        {:error, {:cannot_create_directory, %{directory: directory, reason: reason}}}
     end
   end
 
@@ -653,7 +656,7 @@ defmodule XqliteEcto3 do
   defp create_dump_dir(path) do
     case File.mkdir_p(Path.dirname(path)) do
       :ok -> :ok
-      {:error, reason} -> {:error, {:cannot_write_dump, path, reason}}
+      {:error, reason} -> {:error, {:cannot_write_dump, %{path: path, reason: reason}}}
     end
   end
 
@@ -677,7 +680,7 @@ defmodule XqliteEcto3 do
   defp write_dump(path, dump) do
     case File.write(path, dump) do
       :ok -> :ok
-      {:error, reason} -> {:error, {:cannot_write_dump, path, reason}}
+      {:error, reason} -> {:error, {:cannot_write_dump, %{path: path, reason: reason}}}
     end
   end
 
@@ -1137,9 +1140,9 @@ defmodule XqliteEcto3 do
     pattern = word_pattern(table_name)
 
     candidates =
-      for [schema, type, name, sql] <- rows,
+      for [db_name, type, name, sql] <- rows,
           Regex.match?(pattern, sql),
-          do: %{schema: schema, type: type, name: name, sql: sql}
+          do: %{db_name: db_name, type: type, name: name, sql: sql}
 
     case candidates do
       [] -> :ok
@@ -1161,7 +1164,7 @@ defmodule XqliteEcto3 do
         :ok
 
       confirmed ->
-        hits = Enum.map(confirmed, fn %{type: type, name: name} -> {type, name} end)
+        hits = Enum.map(confirmed, &Map.take(&1, [:type, :name]))
 
         raise XqliteEcto3.RebuildRefusedError,
           reason: :dependents_exist,
@@ -1197,8 +1200,8 @@ defmodule XqliteEcto3 do
   end
 
   defp rewritten_dependents(meta, candidates, opts) do
-    # Keyed by {schema, name}: a TEMP object may share its name with a
-    # main-schema one, and the rename rewrites stored SQL in both schemas.
+    # Keyed by {db_name, name}: a TEMP object may share its name with one in
+    # main, and the rename rewrites stored SQL in both databases.
     %{rows: rows} =
       Ecto.Adapters.SQL.query!(
         meta,
@@ -1209,15 +1212,15 @@ defmodule XqliteEcto3 do
         opts
       )
 
-    stored = Map.new(rows, fn [schema, name, sql] -> {{schema, name}, sql} end)
+    stored = Map.new(rows, fn [db_name, name, sql] -> {{db_name, name}, sql} end)
 
     Enum.filter(candidates, fn candidate ->
-      Map.get(stored, {candidate.schema, candidate.name}) != candidate.sql
+      Map.get(stored, {candidate.db_name, candidate.name}) != candidate.sql
     end)
   end
 
   defp dependents_message(table_name, hits) do
-    listing = Enum.map_join(hits, ", ", fn {type, name} -> "#{type} #{inspect(name)}" end)
+    listing = Enum.map_join(hits, ", ", &"#{&1.type} #{inspect(&1.name)}")
 
     "cannot rebuild #{inspect(table_name)} for ALTER ... MODIFY: #{listing} still " <>
       "reference(s) it, and the rebuild's final RENAME would fail after the table was " <>
@@ -1582,7 +1585,7 @@ defmodule XqliteEcto3 do
       meta
       |> fetch_incoming_action_fks(table_name, opts)
       |> Enum.uniq()
-      |> Enum.filter(fn {ref_table, _action} -> table_has_rows?(meta, ref_table, opts) end)
+      |> Enum.filter(&table_has_rows?(meta, &1.table, opts))
 
     case populated do
       [] ->
@@ -1615,7 +1618,7 @@ defmodule XqliteEcto3 do
         opts
       )
 
-    Enum.map(rows, fn [ref_table, on_delete] -> {ref_table, on_delete} end)
+    Enum.map(rows, fn [ref_table, on_delete] -> %{table: ref_table, on_delete: on_delete} end)
   end
 
   # sobelow_skip ["SQL.Query"]
@@ -1768,8 +1771,7 @@ defmodule XqliteEcto3 do
   end
 
   defp incoming_actions_message(table_name, hits) do
-    refs =
-      Enum.map_join(hits, ", ", fn {ref, action} -> "#{inspect(ref)} (ON DELETE #{action})" end)
+    refs = Enum.map_join(hits, ", ", &"#{inspect(&1.table)} (ON DELETE #{&1.on_delete})")
 
     "cannot rebuild #{inspect(table_name)} for ALTER ... MODIFY: dropping the old table as " <>
       "part of the rebuild would fire ON DELETE actions on rows in the table(s) that reference " <>
@@ -2082,7 +2084,7 @@ defmodule XqliteEcto3 do
     # CREATE TRIGGER statement used — not the table's stored spelling — so
     # a raw compare would skip the trigger and the rebuild would drop it.
     # TEMP triggers on the target live in sqlite_temp_schema and die with
-    # the dropped table exactly like main-schema ones, so they are captured
+    # the dropped table exactly like those in main, so they are captured
     # and re-created too. TEMP indexes need no such union — SQLite refuses
     # a TEMP index on a non-TEMP table.
     %{rows: rows} =
@@ -2099,11 +2101,11 @@ defmodule XqliteEcto3 do
 
     table_name = to_string(name)
 
-    Enum.map(rows, fn [schema, trg_name, sql] ->
+    Enum.map(rows, fn [db_name, trg_name, sql] ->
       %{
-        schema: schema,
+        db_name: db_name,
         name: trg_name,
-        sql: recreate_trigger_sql(schema, trg_name, sql, table_name)
+        sql: recreate_trigger_sql(db_name, trg_name, sql, table_name)
       }
     end)
   end
@@ -2111,7 +2113,7 @@ defmodule XqliteEcto3 do
   # sqlite_temp_schema stores a temp trigger's SQL with the TEMP keyword
   # stripped and the prefix canonicalized to `CREATE TRIGGER` (holds for
   # the TEMP, TEMPORARY, and temp.-qualified spellings alike), so replaying
-  # it verbatim would re-create the trigger in the MAIN schema. Reinstate
+  # it verbatim would re-create the trigger in the main database. Reinstate
   # TEMP; a prefix that breaks the invariant is refused, not guessed at.
   defp recreate_trigger_sql("main", _trg_name, sql, _table_name), do: sql
 
@@ -2127,7 +2129,7 @@ defmodule XqliteEcto3 do
           details: %{trigger: trg_name},
           message:
             "cannot rebuild #{inspect(table_name)}: TEMP trigger #{inspect(trg_name)} has " <>
-              "stored SQL in an unexpected form, so re-creating it in the temp schema is not " <>
+              "stored SQL in an unexpected form, so re-creating it in the temp database is not " <>
               "possible. Drop it, run this migration, then recreate it."
     end
   end

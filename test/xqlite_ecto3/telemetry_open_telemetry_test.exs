@@ -75,14 +75,15 @@ defmodule XqliteEcto3.Telemetry.OpenTelemetryTest do
   end
 
   test "error results map error.type from the structured reason" do
-    metadata = %{result_class: :error, error_reason: {:read_only_database, "nope"}}
+    reason = {:read_only_database, %{code: 8, message: "nope"}}
+    metadata = %{result_class: :error, error_reason: reason}
 
     assert %{"error.type" => "read_only_database"} =
              Otel.attributes([:xqlite_ecto3, :handle_execute, :stop], %{}, metadata)
   end
 
   test "an error that also drops the connection is classified by the error inside" do
-    inner = {:constraint_violation, :constraint_unique, "UNIQUE constraint failed"}
+    inner = {:constraint_violation, %{kind: :constraint_unique, message: "UNIQUE failed"}}
     metadata = %{result_class: :error, error_reason: {:disconnect, inner}}
 
     assert %{"error.type" => "constraint_violation"} =

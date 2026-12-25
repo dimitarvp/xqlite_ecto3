@@ -195,9 +195,9 @@ its `foreign_key_check` read being a scan of every table; the replayed
 statement itself is a write and stays uncancelled, because SQLite rolls
 the caller's whole transaction back when it interrupts one. The lookup
 counts the message's separators against the parsed
-names, reads `pragma_table_list` to find the table's schema (more than one
-schema degrades), then runs `PRAGMA index_list` and `PRAGMA index_info` per
-unique index, schema-qualified; on SQLite's index-name message form it
+names, reads `pragma_table_list` to find the table's database (more than one
+degrades), then runs `PRAGMA index_list` and `PRAGMA index_info` per unique
+index, qualified with that `db_name`; on SQLite's index-name message form it
 fills `table` and `columns` from `sqlite_schema` and `index_info`.
 `FkDiagnostics.wrap_with_replay/6` opens the reserved savepoint
 `xqlite_fk_diag`, defers foreign keys, takes a `PRAGMA foreign_key_check`
@@ -283,7 +283,7 @@ rewrite stored values into another affinity; a trigger reading a removed
 column; and a UNIQUE, foreign key or index left naming a removed column.
 
 It then reads the structure — columns, foreign keys, UNIQUE constraints,
-indexes, triggers (main and temp schemas), primary-key sort order, the
+indexes, triggers (main and temp databases), primary-key sort order, the
 AUTOINCREMENT declaration and sequence value — takes a
 `RebuildVerification.read/2` snapshot, and builds the statements: `PRAGMA
 defer_foreign_keys = ON`, `CREATE TABLE <name>__xqlite_new`, the `INSERT INTO
@@ -447,7 +447,7 @@ half. Producers are relative to `lib/xqlite_ecto3/`, pins to
 | `rebuild-refusal-is-structured` | Every pre-flight refusal on the table rebuild, and the `:add`-with-a-SQL-fragment-default guard that runs whatever the rebuild flag says, raises one `XqliteEcto3.RebuildRefusedError`, never a bare `ArgumentError` or `RuntimeError`; it carries `reason` (which check refused), `table`, `construct`, `column`, `violations` (the `PRAGMA foreign_key_check` rows, only for `:foreign_key_violations`) and `details` (the extra per-reason facts), always before the first destructive statement runs. | `rebuild_refused.ex:RebuildRefusedError` | `table_rebuild_test.exs: "raises clearly when the flag is off"` |
 | `cancellable-calls-share-one-canceller` | Every cancellable SQLite call on the driver — a one-shot execute, a cached-statement execute, (since `Repo.stream/2` started honoring `:timeout`) each batch a stream fetches, and the foreign-key replay's bounded reads (`fk_diagnostics.ex:collect_under_token/3`) — creates its own cancel token and hands it to `spawn_canceller/2`; a non-positive `:timeout` cancels at once instead of raising inside the unlinked canceller process, and a fired cancellation surfaces the same way on every path: `%DBConnection.ConnectionError{message: "query timed out"}`. | `cancellation.ex:spawn_canceller/2` | `cancellation_test.exs: "a negative timeout cancels at once instead of running unbounded"` |
 | `pooled-private-memory-refused` | A private in-memory database — `":memory:"`, the empty string, or a `file:` URI naming an in-memory database without `cache=shared` — refuses to start when `pool_size` is more than 1, because every pooled connection would open its own separate empty database; the check runs once in `child_spec/1`, before any connection opens, and raises a bare `ArgumentError` naming the database and the pool size. | `connection.ex:refuse_pooled_private_memory/1` | `pooled_memory_database_test.exs: "a named in-memory database is refused for a pool"` |
-| `busy-slot-through-pooled-handle` | xqlite (0.16) holds every connection's single busy slot from the open on, so a busy observer or retry policy installed through `with_xqlite/3` stays on that pooled connection for its life but never changes whether a call waits: every `Xqlite` function that runs SQL waits in the calling process as the busy timeout, or an installed policy, says, and every observer hears each wait. `PRAGMA busy_timeout` read through SQL answers 0 on every connection, `Xqlite.get_busy_timeout/1` reads the wait, and `PRAGMA busy_timeout = N` through `Repo.query/3` or on the handle sets it as `Xqlite.put_busy_timeout/2` does. A raw `XqliteNIF` call on the handle answers busy at once; call the `Xqlite` function or wrap the raw call in `Xqlite.retry_busy/3`. A connection left fail-fast (`busy_timeout` 0 or a policy with no retries) fails contended writes for the pool's life. | `xqlite_ecto3.ex:with_xqlite/3` | `busy_slot_law_test.exs: "one observer sees the wait it does not change"` |
+| `busy-slot-through-pooled-handle` | xqlite (0.17) holds every connection's single busy slot from the open on, so a busy observer or retry policy installed through `with_xqlite/3` stays on that pooled connection for its life but never changes whether a call waits: every `Xqlite` function that runs SQL waits in the calling process as the busy timeout, or an installed policy, says, and every observer hears each wait. `PRAGMA busy_timeout` read through SQL answers 0 on every connection, `Xqlite.get_busy_timeout/1` reads the wait, and `PRAGMA busy_timeout = N` through `Repo.query/3` or on the handle sets it as `Xqlite.put_busy_timeout/2` does. A raw `XqliteNIF` call on the handle answers busy at once; call the `Xqlite` function or wrap the raw call in `Xqlite.retry_busy/3`. A connection left fail-fast (`busy_timeout` 0 or a policy with no retries) fails contended writes for the pool's life. | `xqlite_ecto3.ex:with_xqlite/3` | `busy_slot_law_test.exs: "one observer sees the wait it does not change"` |
 | `exclusion-list-matches-tags-doc` | Every exclusion tag and every location tuple has a doc row and the reverse; both whole-file skips have a doc row; every tuple names a `test` line. | `test/test_helper.exs`, `ECTO_INTEGRATION_TAGS.md`, `test/ecto3_integration/all_test.exs` | `exclusion_artifacts_test.exs: "every exclusion tag has a doc row marked excluded, and vice versa"`, `"every location tuple has a doc row, and every pointer names a test line"`, `"both whole-file skips have doc rows"` |
 
 ## Build facts

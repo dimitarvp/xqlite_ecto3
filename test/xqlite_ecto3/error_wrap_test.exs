@@ -10,10 +10,18 @@ defmodule XqliteEcto3.ErrorWrapTest do
   # around it is the adapter's to rebuild.
   @name_tags [:no_such_table, :no_such_index, :table_exists, :index_exists]
 
-  describe "wrap/1 on {:constraint_violation, subtype, details_map}" do
+  @struct_tags [:constraint_violation, :sqlite_failure, :sql_input_error]
+  @worded_tags [
+    :invalid_parameter_count,
+    :invalid_batch_size,
+    :invalid_blob_bytes,
+    :unsupported_atom
+  ]
+
+  describe "wrap/1 on {:constraint_violation, map}" do
     test "builds a Constraint payload with subtype, type, and fields" do
       details = %{message: "UNIQUE failed", table: "users", columns: ["email"]}
-      e = Error.wrap({:constraint_violation, :constraint_unique, details})
+      e = Error.wrap({:constraint_violation, Map.put(details, :kind, :constraint_unique)})
       assert e.type == :constraint_violation
       assert e.message == "UNIQUE failed"
 
@@ -29,7 +37,7 @@ defmodule XqliteEcto3.ErrorWrapTest do
 
     test "carries source_type / target_type storage classes" do
       details = %{message: "DATATYPE", source_type: :text, target_type: :integer}
-      e = Error.wrap({:constraint_violation, :constraint_datatype, details})
+      e = Error.wrap({:constraint_violation, Map.put(details, :kind, :constraint_datatype)})
 
       assert %Error.Constraint{
                subtype: :constraint_datatype,
@@ -53,14 +61,14 @@ defmodule XqliteEcto3.ErrorWrapTest do
             :constraint_unique,
             :constraint_vtab
           ] do
-        e = Error.wrap({:constraint_violation, subtype, %{message: "m"}})
+        e = Error.wrap({:constraint_violation, %{kind: subtype, message: "m"}})
         assert e.type == :constraint_violation
         assert %Error.Constraint{subtype: ^subtype} = e.details
       end
     end
 
     test "empty details map still wraps cleanly" do
-      e = Error.wrap({:constraint_violation, :constraint_foreign_key, %{}})
+      e = Error.wrap({:constraint_violation, %{kind: :constraint_foreign_key}})
       assert e.type == :constraint_violation
       assert e.message == ""
 
@@ -73,9 +81,18 @@ defmodule XqliteEcto3.ErrorWrapTest do
     end
   end
 
-  describe "wrap/1 on {:sqlite_failure, code, ext_code, msg}" do
+  describe "wrap/1 on {:sqlite_failure, map}" do
     test "adds 'SQLite failure:' prefix and preserves both result codes" do
-      e = Error.wrap({:sqlite_failure, 1, 787, "cannot start a transaction within a transaction"})
+      e =
+        Error.wrap(
+          {:sqlite_failure,
+           %{
+             code: 1,
+             extended_code: 787,
+             message: "cannot start a transaction within a transaction"
+           }}
+        )
+
       assert e.type == :sqlite_failure
       assert e.message == "SQLite failure: cannot start a transaction within a transaction"
 
@@ -87,7 +104,7 @@ defmodule XqliteEcto3.ErrorWrapTest do
     end
 
     test "preserves the result codes when the message is nil" do
-      e = Error.wrap({:sqlite_failure, 5, 5, nil})
+      e = Error.wrap({:sqlite_failure, %{code: 5, extended_code: 5, message: nil}})
       assert e.type == :sqlite_failure
 
       assert %Error.SqliteFailure{code: 5, extended_code: 5, message: nil} = e.details
@@ -181,13 +198,15 @@ defmodule XqliteEcto3.ErrorWrapTest do
       assert is_binary(e.message)
     end
 
-    test "an unsupported atom, an unknown and a doubled parameter name carry their token" do
-      atom = Error.wrap({:unsupported_atom, "b"})
+    test "an unsupported atom carries its position and itself, and the message names both" do
+      e = Error.wrap({:unsupported_atom, %{position: 2, atom: :"not ok"}})
 
-      assert atom.type == :unsupported_atom
-      assert atom.details == %{token: "b"}
-      assert is_binary(atom.message)
+      assert e.type == :unsupported_atom
+      assert e.details == %{position: 2, atom: :"not ok"}
+      assert e.message == ~s(parameter 2 is :"not ok", an atom no SQLite storage class holds)
+    end
 
+    test "an unknown and a doubled parameter name carry their token" do
       name = Error.wrap({:invalid_parameter_name, ":foo"})
 
       assert name.type == :invalid_parameter_name
@@ -210,34 +229,24 @@ defmodule XqliteEcto3.ErrorWrapTest do
     end
   end
 
-  describe "wrap/1 on code-carrying {tag, extended_code, msg}" do
-    test "preserves tag as type and carries the extended code" do
-      e = Error.wrap({:read_only_database, 8, "attempt to write a readonly database"})
-      assert e.type == :read_only_database
-      assert e.message == "attempt to write a readonly database"
-      assert e.details == %{extended_code: 8}
-    end
+  describe "wrap/1 on every other {tag, map} of xqlite's type" do
+    property "keeps the tag, the map as it came, and the map's text as the message" do
+      check all({tag, map} = reason <- map_reason(), max_runs: @law_runs) do
+        e = Error.wrap(reason)
 
-    test "handles every code-carrying tag" do
-      for tag <- [
-            :read_only_database,
-            :schema_changed,
-            :authorization_denied,
-            :too_big
-          ] do
-        e = Error.wrap({tag, 8, "m"})
         assert e.type == tag
-        assert e.details == %{extended_code: 8}
+        assert e.details == map
+        assert tag in @worded_tags or e.message == Map.get(map, :message, inspect(reason))
       end
     end
-  end
 
-  describe "wrap/1 on {:utf8_error, column, msg}" do
-    test "preserves the type and carries the column" do
-      e = Error.wrap({:utf8_error, 0, "invalid utf-8 sequence"})
-      assert e.type == :utf8_error
-      assert e.message == "invalid utf-8 sequence"
-      assert e.details == %{column: 0}
+    test "a read-only database keeps SQLite's code and text" do
+      map = %{code: 8, message: "attempt to write a readonly database"}
+      e = Error.wrap({:read_only_database, map})
+
+      assert e.type == :read_only_database
+      assert e.message == "attempt to write a readonly database"
+      assert e.details == map
     end
   end
 
@@ -269,27 +278,6 @@ defmodule XqliteEcto3.ErrorWrapTest do
       assert e.type == :unsupported_data_type
       assert is_binary(e.message)
       assert e.details == nil
-    end
-
-    test "three-element tuple with integer payloads keeps its tag as type" do
-      e = Error.wrap({:integral_value_out_of_range, 64, 12_345_678_901_234_567_890})
-      assert e.type == :integral_value_out_of_range
-      assert is_binary(e.message)
-      assert e.details == nil
-    end
-
-    test "four-element tuple keeps its tag as type" do
-      e = Error.wrap({:mystery_failure, "/bad/path", 14, "no clue"})
-      assert e.type == :mystery_failure
-      assert is_binary(e.message)
-      assert e.details == nil
-    end
-
-    test "cannot_open_database carries path and code in details" do
-      e = Error.wrap({:cannot_open_database, "/bad/path", 14, "unable to open database file"})
-      assert e.type == :cannot_open_database
-      assert e.message == "unable to open database file"
-      assert e.details == %{path: "/bad/path", code: 14}
     end
   end
 
@@ -323,6 +311,37 @@ defmodule XqliteEcto3.ErrorWrapTest do
       assert Exception.message(e) == "no such table: foo"
     end
   end
+
+  # The tags and the keys come from xqlite's compiled type, so a reason it adds
+  # later is in the domain without an edit here.
+  defp map_reason do
+    {:ok, types} = Code.Typespec.fetch_types(Xqlite)
+    named = for {:type, {name, body, []}} <- types, into: %{}, do: {name, body}
+    {:type, _, :union, union} = named.error_reason
+
+    reasons =
+      for {:type, _, :tuple, [{:atom, _, tag}, payload]} <- union,
+          tag not in @struct_tags,
+          keys <- key_lists(payload, named),
+          do: {tag, keys}
+
+    gen all({tag, keys} <- member_of(reasons), map <- fixed_map(Map.new(keys, &{&1, fact(&1)}))) do
+      {tag, map}
+    end
+  end
+
+  defp key_lists({:user_type, _, name, []}, named), do: key_lists(named[name], named)
+
+  defp key_lists({:type, _, :union, members}, named),
+    do: Enum.flat_map(members, &key_lists(&1, named))
+
+  defp key_lists({:type, _, :map, fields}, _named),
+    do: [for({:type, _, _presence, [{:atom, _, key}, _type]} <- fields, do: key)]
+
+  defp key_lists(_no_map, _named), do: []
+
+  defp fact(:message), do: string([0, ?', ?", ?\\, ?a..?z, 0xE9, 0x4E2D, 0x1F600])
+  defp fact(_key), do: one_of([integer(), string(:printable, max_length: 8), constant(nil)])
 
   defp sentence(:no_such_table, name), do: "no such table: " <> name
   defp sentence(:no_such_index, name), do: "no such index: " <> name

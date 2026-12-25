@@ -298,20 +298,22 @@ defmodule XqliteEcto3.DecimalPrecisionTest do
     end
 
     # int64's lower limit is the one boundary value a float64 lands on
-    # exactly, and SQLite keeps it REAL: its demotion takes only values
-    # strictly inside the range. The model has to say the same, or the
-    # loader predicts digits the column never held.
-    test "int64's lower limit stays REAL, in SQLite and in the storage model" do
-      f = -9_223_372_036_854_775_808.0
+    # exactly, and SQLite demotes it like the values inside the range. The
+    # model has to say the same, or a value the column holds is refused.
+    test "int64's lower limit becomes an INTEGER, in SQLite and in the storage model" do
+      d = Decimal.new(-1, 92_233_720_368_547_758_080, -1)
+
+      assert {:float, f} = DecimalPrecision.bind_form(d)
 
       {:ok, conn} = Xqlite.open_in_memory()
       {:ok, _} = XqliteNIF.query(conn, "CREATE TABLE lim (v NUMERIC)", [])
       {:ok, _} = XqliteNIF.query(conn, "INSERT INTO lim VALUES (?1)", [f])
 
-      assert {:ok, %{rows: [["real", stored]]}} =
+      assert {:ok, %{rows: [["integer", stored]]}} =
                XqliteNIF.query(conn, "SELECT typeof(v), v FROM lim", [])
 
-      assert Decimal.equal?(DecimalPrecision.stored_decimal(f), Decimal.from_float(stored))
+      assert Decimal.equal?(d, Decimal.new(stored))
+      assert Decimal.equal?(d, DecimalPrecision.stored_decimal(f))
 
       :ok = XqliteNIF.close(conn)
     end

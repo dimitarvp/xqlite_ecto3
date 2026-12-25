@@ -253,15 +253,9 @@ defmodule XqliteEcto3.ConstraintsTest do
                ddl({:create, held_check()})
     end
 
-    # SQLite 3.53 rejects the constraint for a row whose check is NULL, although
-    # the same row is accepted once the constraint is in place.
-    test "a row whose check is NULL rejects the constraint, and is accepted after it" do
+    test "a row whose check is NULL is accepted before the constraint and after it" do
       TestRepo.query!("INSERT INTO constr_held(value) VALUES (NULL)")
 
-      assert {:error, %XqliteEcto3.Error{type: :constraint_violation}} =
-               ddl({:create, held_check()})
-
-      TestRepo.query!("DELETE FROM constr_held")
       assert {:ok, _} = ddl({:create, held_check()})
       assert {:ok, _} = insert_held(nil)
     end

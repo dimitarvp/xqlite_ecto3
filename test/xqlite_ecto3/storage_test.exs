@@ -31,7 +31,7 @@ defmodule XqliteEcto3.StorageTest do
 
     File.write!(blocker, "not a directory")
 
-    assert {:error, {:cannot_create_directory, dir, reason}} =
+    assert {:error, {:cannot_create_directory, %{directory: dir, reason: reason}}} =
              XqliteEcto3.storage_up(database: path)
 
     assert dir == Path.dirname(path)

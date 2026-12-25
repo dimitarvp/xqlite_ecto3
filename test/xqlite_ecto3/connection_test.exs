@@ -276,7 +276,10 @@ defmodule XqliteEcto3.ConnectionTest do
 
   test "Error.wrap builds the Constraint payload" do
     details = %{message: "UNIQUE failed", table: "users", columns: ["email"]}
-    error = XqliteEcto3.Error.wrap({:constraint_violation, :constraint_unique, details})
+
+    error =
+      XqliteEcto3.Error.wrap({:constraint_violation, Map.put(details, :kind, :constraint_unique)})
+
     assert error.type == :constraint_violation
     assert error.message == "UNIQUE failed"
 

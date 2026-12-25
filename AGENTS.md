@@ -96,7 +96,7 @@ which SQL generation has no error return for.
 - Every pragma-bound config value is validated at connect: SQLite's pragma
   parser silently substitutes a default for an unrecognized value.
   `custom_pragmas` is the one deliberate escape hatch.
-- ATTACHed schemas are out of scope: refuse or degrade on ambiguity. The
+- Attached databases are out of scope: refuse or degrade on ambiguity. The
   rebuild's reads of dependent objects, triggers and rewritten dependents
   union `sqlite_schema` with `sqlite_temp_schema` so TEMP objects survive
   it; every other catalog read is `sqlite_schema` alone, on purpose.

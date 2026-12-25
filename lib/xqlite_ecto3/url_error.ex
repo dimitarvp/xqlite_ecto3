@@ -18,10 +18,10 @@ defmodule XqliteEcto3.URLError do
       * `:missing_database` — URL has no path / database component.
       * `{:unknown_option, key}` — a query-string parameter not in the
         accepted set.
-      * `{:invalid_option, key, inner_reason}` — query-string parameter
-        value failed coercion. `inner_reason` is one of
-        `{:not_in_enum, [atom()]}`, `:not_a_boolean`, `:not_an_integer`,
-        `:negative_value`.
+      * `{:invalid_option, %{key: key, reason: inner_reason}}` —
+        query-string parameter value failed coercion. `inner_reason` is
+        one of `{:not_in_enum, [atom()]}`, `:not_a_boolean`,
+        `:not_an_integer`, `:negative_value`, `:out_of_range`.
   """
 
   defexception [:url, :reason]
@@ -33,7 +33,7 @@ defmodule XqliteEcto3.URLError do
           | {:unsupported_host, String.t()}
           | :missing_database
           | {:unknown_option, String.t()}
-          | {:invalid_option, String.t(), term()}
+          | {:invalid_option, %{key: String.t(), reason: term()}}
 
   @type t :: %__MODULE__{url: String.t(), reason: reason()}
 
@@ -55,6 +55,6 @@ defmodule XqliteEcto3.URLError do
 
   defp format_reason({:unknown_option, key}), do: "unknown query parameter #{inspect(key)}"
 
-  defp format_reason({:invalid_option, key, inner}),
+  defp format_reason({:invalid_option, %{key: key, reason: inner}}),
     do: "invalid value for #{inspect(key)}: #{inspect(inner)}"
 end

@@ -314,9 +314,7 @@ Same story for `create array_check(:posts, :tags)`, paired with
 `XqliteEcto3.Types.Array`; its name is `tags_array_check`.
 
 The table may already hold rows. SQLite checks each of them and rejects
-the constraint when one fails the check. The bundled SQLite 3.53 also
-rejects it when the check is NULL for a row, which is what a NULL in the
-column gives with both helpers.
+the constraint when one fails the check.
 
 When a named CHECK fails, SQLite reports the name, and
 `check_constraint(:status, name: :status_enum_check)` matches it.

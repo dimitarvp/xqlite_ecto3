@@ -35,10 +35,8 @@ defmodule XqliteEcto3.Migration do
   What SQLite does with such a constraint:
 
     * Adding it checks every row the table holds. SQLite rejects the constraint
-      when one of them fails the check.
-    * The bundled SQLite 3.53 also rejects it when the check is NULL for one of
-      those rows, and both helpers give NULL for a NULL in the column. A later
-      insert or update whose check is NULL is accepted.
+      when one of them fails the check. A row whose check is NULL is accepted,
+      and both helpers give NULL for a NULL in the column.
     * A column that the check uses cannot be removed. Run `drop constraint` before
       `remove`.
     * A table that carries a CHECK cannot be rebuilt (see below), so `modify`

@@ -679,7 +679,7 @@ defmodule XqliteEcto3.TableRebuildPreservationTest do
         migrate!(PopulatedCascadeAlterMigration, 20_260_721_100_010)
       end)
 
-    assert error.details.referencing == [{"rp_pc_child", "CASCADE"}]
+    assert error.details.referencing == [%{table: "rp_pc_child", on_delete: "CASCADE"}]
 
     # The refusal fired before any destructive step — both tables are intact.
     assert count("rp_pc_parent") == 1
@@ -709,7 +709,7 @@ defmodule XqliteEcto3.TableRebuildPreservationTest do
         migrate!(PopulatedSetNullAlterMigration, 20_260_721_100_011)
       end)
 
-    assert error.details.referencing == [{"rp_ps_child", "SET NULL"}]
+    assert error.details.referencing == [%{table: "rp_ps_child", on_delete: "SET NULL"}]
 
     # SET NULL never fired — the child's FK value is unchanged, parent intact.
     assert [[1]] = PoolRepo.query!("SELECT pid FROM rp_ps_child WHERE id = 1").rows

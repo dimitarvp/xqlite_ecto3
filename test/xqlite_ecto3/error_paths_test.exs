@@ -81,11 +81,11 @@ defmodule XqliteEcto3.ErrorPathsTest do
     assert error.details == %{expected: 2, provided: 1}
   end
 
-  test "an atom no storage class can hold names the atom" do
-    assert {:error, error} = Repo.query("SELECT ?1", [{:a, :b}])
+  test "an atom no storage class can hold names the atom and its position" do
+    assert {:error, error} = Repo.query("SELECT ?1, ?2", [1, :b])
 
     assert error.type == :unsupported_atom
-    assert error.details == %{token: "b"}
+    assert error.details == %{position: 2, atom: :b}
   end
 
   test "a parameter name the statement never declared names the name" do
@@ -106,7 +106,7 @@ defmodule XqliteEcto3.ErrorPathsTest do
     in_list = Enum.map_join(1..2049, ", ", &":p#{&1}")
 
     for {sql, params, type, details} <- [
-          {"SELECT zeroblob(500)", [], :too_big, %{extended_code: 18}},
+          {"SELECT zeroblob(500)", [], :too_big, %{code: 18}},
           {"SELECT ?", [String.duplicate("a", 200)], :value_too_large,
            %{byte_size: 200, limit: 100}},
           {"SELECT :a, :b", [a: 1], :missing_parameter, %{index: 2, name: ":b"}},
@@ -115,8 +115,8 @@ defmodule XqliteEcto3.ErrorPathsTest do
            %{count: 2049, limit: 2048}},
           {"SELECT ?", [2 ** 64], :integer_out_of_range, %{position: 1}}
         ] do
-      assert {:error, %XqliteEcto3.Error{type: ^type, details: ^details}} =
-               LimitRepo.query(sql, params)
+      assert {:error, %XqliteEcto3.Error{type: ^type} = error} = LimitRepo.query(sql, params)
+      assert Map.delete(error.details, :message) == details
     end
   end
 

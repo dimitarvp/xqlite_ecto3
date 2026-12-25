@@ -16,6 +16,102 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pair CI runs is Elixir 1.18 on OTP 27; Elixir 1.17 and OTP 26 left its
   matrix.
 
+- **Breaking, pre-1.0: every error reason is an atom or a pair
+  `{tag, payload}`, and a payload with several facts is a map whose keys
+  name them.** xqlite 0.17 sends its reasons that way, and
+  `%XqliteEcto3.Error{}` holds such a map in `details` as it came. The
+  `type` is the same as before, and so are the structs `Constraint`,
+  `SqliteFailure` and `Input`. Change your matches on `details`:
+  - `:read_only_database`, `:schema_changed`, `:authorization_denied` and
+    `:too_big`: `%{extended_code: code}` →
+    `%{code: code, message: message}`
+  - `:utf8_error`: `%{column: column}` →
+    `%{column: column, message: message}`
+  - `:cannot_open_database`: `%{path: path, code: code}` →
+    `%{path: path, code: code, message: message}`
+  - `:cannot_execute_pragma`: `nil` → `%{pragma: name, message: message}`
+  - `:from_sql_conversion_failure`: `nil` →
+    `%{column: column, sqlite_type: type, message: message}`
+  - `:integral_value_out_of_range`: `nil` →
+    `%{column: column, value: value}`
+  - `:invalid_column_type`: `nil` →
+    `%{column: column, name: name, sqlite_type: type}`
+  - `:schema_parsing_error`: `nil` →
+    `%{context: context, unexpected_value: value}`
+  - `:unsupported_atom`: `%{token: text}` →
+    `%{position: n, atom: atom}`, the parameter's one-based place in the
+    list and the atom itself
+
+  The `message` of the exception is the map's `:message` where it has
+  one; for `:cannot_execute_pragma` and `:from_sql_conversion_failure` it
+  was the whole reason, printed. A reason of xqlite that reaches you
+  unwrapped, from a function on the `with_xqlite/3` handle or inside
+  `{:unavailable, reason}`, changes as xqlite's changelog lists. The
+  adapter's own answers changed with them:
+  - `parse_url/1`, in `%XqliteEcto3.URLError{}`:
+    `{:invalid_option, key, reason}` →
+    `{:invalid_option, %{key: key, reason: reason}}`
+  - `storage_up/1`: `{:cannot_create_directory, directory, reason}` →
+    `{:cannot_create_directory, %{directory: directory, reason: reason}}`
+  - `structure_dump/2`: `{:cannot_write_dump, path, reason}` →
+    `{:cannot_write_dump, %{path: path, reason: reason}}`
+  - `%XqliteEcto3.RebuildRefusedError{}`, `details.dependents`:
+    `[{type, name}]` → `[%{type: type, name: name}]`
+  - `%XqliteEcto3.RebuildRefusedError{}`, `details.referencing`:
+    `[{table, action}]` → `[%{table: table, on_delete: action}]`
+  - `%XqliteEcto3.RebuildVerificationError{}`, `expected` and `actual` for
+    `construct: :triggers`: `[{schema, name}]` →
+    `[%{db_name: db_name, name: name}]`
+
+- **Breaking, pre-1.0: the name of a database inside a connection is
+  `db_name` everywhere, as in xqlite 0.17.** Change your matches:
+  - `unique_index_lookup` of a `Constraint`:
+    `{:unavailable, {:ambiguous_schema, schemas}}` →
+    `{:unavailable, {:ambiguous_database, db_names}}`
+  - `XqliteEcto3.txn_state/2`: `{:error, {:no_such_schema, name}}` →
+    `{:error, {:no_such_database, name}}`, and
+    `{:error, {:invalid_schema_name, name}}` →
+    `{:error, {:invalid_db_name, name}}`
+
+  xqlite's own functions, options and telemetry events, which you reach
+  on the `with_xqlite/3` handle, change as xqlite's changelog lists.
+
+- **Breaking, pre-1.0: a double-quoted name that is no column is an
+  error.** xqlite 0.17 builds SQLite with `SQLITE_DQS=0`. Before, SQLite
+  read such a name as a text: `fragment("\"active\"")` gave the text
+  `active`, and a migration's `create index(:users, [:nmae])` built a
+  useless index. Both now raise `%XqliteEcto3.Error{type:
+  :sql_input_error}`. Write a text in single quotes. xqlite's changelog
+  says what this means for a database file whose stored views, triggers,
+  checks or indexes hold such a text.
+
+- **Breaking, pre-1.0: a message of the `hooks:` option is `{kind, map}`,
+  and the map always holds `:tag`.** xqlite 0.17 sends them that way.
+  Change your listener's matches:
+  - `{:xqlite_update, action, db_name, table, rowid}` →
+    `{:xqlite_update, %{action: action, db_name: db_name, table: table, rowid: rowid, tag: tag}}`
+  - `{:xqlite_wal, db_name, pages}` →
+    `{:xqlite_wal, %{db_name: db_name, wal_pages: pages, tag: tag}}`
+  - `{:xqlite_commit}` → `{:xqlite_commit, %{tag: tag}}`
+  - `{:xqlite_rollback}` → `{:xqlite_rollback, %{tag: tag}}`
+  - `{:xqlite_progress, count, elapsed_ms}` and
+    `{:xqlite_progress, tag, count, elapsed_ms}` →
+    `{:xqlite_progress, %{ticks: count, elapsed_ms: elapsed_ms, tag: tag}}`
+
+  An `update`, `wal`, `commit` or `rollback` entry takes the tag as
+  `{MyListener, tag: :my_repo}`, as a `progress` entry already did, so one
+  listener can tell two repositories apart. An option given twice fails
+  the connect with `:invalid_hook_option`, where the first one won.
+
+- **The bundled SQLite is 3.55.0, where it was 3.53.2.** It comes with
+  xqlite 0.17, whose changelog lists what SQLite answers differently. A
+  `:float` field keeps the sign of `-0.0`, which loaded as `0.0` before.
+  `mmap_size` takes up to 68_719_476_736 bytes (64 GiB), in the repo
+  options and in the URL, where 2_147_418_112 was the most. SQLite's math
+  functions (`sqrt`, `power`, `floor` and the rest of
+  [its list](https://www.sqlite.org/lang_mathfunc.html)) work in SQL, so
+  in a `fragment/1` too.
+
 - **Breaking, pre-1.0: `XqliteEcto3.Migration.enum_check/4` and
   `array_check/3` take the table and return the whole constraint.** They
   returned a map for the `:check` option of `add/3`, and ecto_sql 3.15
@@ -62,8 +158,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `NaiveDateTime` or `DateTime` outside the range is now refused at the
   binding boundary with `XqliteEcto3.UnencodableParameterError`
   (`reason: :year_out_of_range`) and nothing is written, on the
-  parameter path, inside an embedded schema, and from
-  `XqliteEcto3.Types.TimestampTZ.dump/1` (which answers `:error`, so
+  parameter path, inside an embedded schema, and from the `dump/1` of
+  `XqliteEcto3.Types.TimestampTZ` (which answers `:error`, so
   Ecto raises `Ecto.ChangeError`). Both tails are reachable from
   ordinary arithmetic: `DateTime.add(now, 3_000_000, :day)` and
   `Date.add(~D[2026-09-17], -5_000_000)`. A row already written that way
@@ -100,7 +196,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   existing column once with the two statements in the README's custom
   types section. Under `:string` nothing changed, byte for byte.
 
-- **The xqlite dependency is pinned at `~> 0.16.0`.** Its
+- **The xqlite dependency is pinned at `~> 0.17.0`.** Its
   `%Xqlite.Blob{}` parameter, there since 0.12.2, is what makes a UUID
   reach SQLite as a BLOB whatever its bytes are. The entries that follow,
   through the batch-size entry, are what xqlite 0.13 to 0.16 change for a
@@ -138,7 +234,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   silence them. `PRAGMA busy_timeout` read through SQL answers 0 on
   every connection; `Xqlite.get_busy_timeout/1` reads the wait. An
   authorizer denying `PRAGMA` no longer costs the connection its wait
-  when an observer registers. `Xqlite.busy_timeout/2` is
+  when an observer registers. `busy_timeout/2` of `Xqlite` is now
   `Xqlite.put_busy_timeout/2` and keeps an installed retry policy. A raw
   `XqliteNIF` call on the handle answers busy at once: call the `Xqlite`
   function, or wrap the raw call in `Xqlite.retry_busy/3`.
@@ -152,9 +248,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   hit and miss counters report SQLite's running totals (they read 0
   before), and every counter is read as 64 bits.
 
-- **`XqliteEcto3.txn_state/2` answers `{:error, {:no_such_schema,
-  name}}` for a schema that is not attached**, and `{:error,
-  {:invalid_schema_name, ""}}` for `""`. `nil` no longer means every
+- **`XqliteEcto3.txn_state/2` answers `{:error, {:no_such_database,
+  name}}` for a database that is not attached**, and `{:error,
+  {:invalid_db_name, ""}}` for `""`. `nil` no longer means every
   attached database: it raises `ArgumentError`, and `:all` means every
   attached database.
 
@@ -165,8 +261,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   than the connection's length limit is `type: :value_too_large`,
   answered before anything is bound; a value SQLite finds too big while
   it steps (a row, a concatenation, a column read) is `type: :too_big`
-  with SQLite's message and `details: %{extended_code: 18}`, where it was
-  `:sqlite_failure` with code 18. SQL or a database path whose bytes are
+  with SQLite's message and `details: %{code: 18, message: message}`,
+  where it was `:sqlite_failure` with code 18. SQL or a database path whose bytes are
   not UTF-8 is `type: :invalid_utf8_in_string`, where it raised
   `ArgumentError`.
 
@@ -333,7 +429,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Four connect options are bounded where SQLite stops keeping the
   value.** `cache_size` outside the 32-bit range and `wal_autocheckpoint`
   above 2_147_483_647 were stored by SQLite as 0, and `mmap_size` above
-  2_147_418_112 as that ceiling; each is now a connect error naming its
+  SQLite's maximum as that maximum; each is now a connect error naming its
   key (`:invalid_cache_size`, `:invalid_wal_autocheckpoint`,
   `:invalid_mmap_size`), and the URL parser answers `:out_of_range` for
   the same values. A progress hook `every_n` above 4_294_967_295 raised
@@ -421,8 +517,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   raised `ArgumentError` before, with a text that said SQLite cannot do
   it; the bundled SQLite can since 3.53. SQLite checks the rows the table
   holds when the constraint is added and answers
-  `type: :constraint_violation` if one of them fails the check; SQLite
-  3.53 answers the same for a row that makes the check NULL. `exclude:`,
+  `type: :constraint_violation` if one of them fails the check. `exclude:`,
   `validate: false` and `drop_if_exists constraint` still raise
   `ArgumentError`, because SQLite has no statement for them. SQLite does
   not drop a foreign key, a UNIQUE or a PRIMARY KEY by name and answers
@@ -542,8 +637,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   config wins (config-only by design; not URL-exposed).
   `mode: :readonly` — read-only pools: opens via `open_readonly`,
   skips write-requiring default pragmas (journal_mode, auto_vacuum,
-  wal_autocheckpoint), and writes fail with the structured
-  `{:read_only_database, _}` error. `default_transaction_mode:
+  wal_autocheckpoint), and writes fail with a structured error of
+  `type: :read_only_database`. `default_transaction_mode:
   :deferred | :immediate | :exclusive` plus a per-transaction
   `mode:` override on `Repo.transaction/2` — the default remains
   `:immediate` (locks up front, no deadlock-prone mid-transaction
@@ -594,10 +689,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Three refused-parameter errors carry what they refused.**
   `%XqliteEcto3.Error{}` with `type: :invalid_parameter_count` now
-  carries `details: %{expected: n, provided: m}`, and `:unsupported_atom`
-  and `:invalid_parameter_name` carry `details: %{token: token}` with a
-  message naming what was wrong with the token — the whole message used
-  to be the bare token itself.
+  carries `details: %{expected: n, provided: m}`, `:unsupported_atom`
+  carries `details: %{position: n, atom: atom}`, and
+  `:invalid_parameter_name` carries `details: %{token: token}`. The
+  message of the last two names what was wrong — it used to be the bare
+  atom or parameter name itself.
 
 - **The xqlite dependency moves to `~> 0.12.0`.** The bundled SQLite
   is unchanged at 3.53.2. Three of that release's changes are visible
@@ -686,8 +782,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   spans used to come from `:telemetry.span/3`, which reads the clock
   with no unit and therefore reports the runtime's native unit — a
   nanosecond on Linux, something else elsewhere, with nothing in the
-  event to say which. They now run through
-  `XqliteEcto3.Telemetry.run_span/3`, which reads
+  event to say which. They now run through a span of
+  `XqliteEcto3.Telemetry`, which reads
   `System.monotonic_time(:nanosecond)` and
   `System.system_time(:nanosecond)`, matching xqlite's own spans and the
   adapter's non-span events. The events are otherwise identical: same
@@ -736,17 +832,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   table whose index the lookup would then report as the violated one.
   The lookup now counts the separators the parsed table and columns
   account for, and reads nothing when the count does not match or when
-  the parsed table exists in no schema: `{:unavailable,
+  the parsed table exists in no database: `{:unavailable,
   {:unparseable_violation_table, message}}`, with the conventional
   derived name emitted. This also degrades a parse that happened to be
   right, such as a column name holding a `.`.
 
 - **The unique-index lookup qualifies its pragmas with the violated
-  table's schema.** `PRAGMA index_list` ran unqualified, so an
-  attached database or the temp schema holding a table of the same
+  table's `db_name`.** `PRAGMA index_list` ran unqualified, so an
+  attached database or the temp database holding a table of the same
   name could answer with the wrong table's indexes. One
-  `pragma_table_list` read now says which schema holds it; two rows
-  degrade to `{:unavailable, {:ambiguous_schema, schemas}}`.
+  `pragma_table_list` read now says which database holds it; two rows
+  degrade to `{:unavailable, {:ambiguous_database, db_names}}`.
 
 - **The failed statement's own timeout caps both error-path
   diagnoses.** They read the database back on the connection the
@@ -864,8 +960,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   path `:memory:`, or `mode=memory`, which names one — give every
   pooled connection its own empty database, so writes land on one
   connection and reads scatter over the others. With a `pool_size` above 1 that
-  configuration now raises `ArgumentError` from
-  `XqliteEcto3.Connection.child_spec/1`, naming the two ways out:
+  configuration now raises `ArgumentError` when the repo starts, from
+  `child_spec/1` in `XqliteEcto3.Connection`, naming the two ways out:
   `pool_size: 1`, or the shared-cache URI `file::memory:?cache=shared`,
   which every connection in the pool opens as the same database. This
   is the adapter's own choice and stricter than ecto_sqlite3, which
@@ -973,11 +1069,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **A `:decimal` value at int64's lower limit loads as SQLite stores
-  it.** SQLite turns a whole-number REAL into an INTEGER only for
-  values strictly inside int64's range, and `-9223372036854775808` sits
-  exactly on the lower limit, so it stays a REAL. The loader predicted
-  an INTEGER for it and handed back digits the column never held.
+- **A `:decimal` value at int64's lower limit binds however it is
+  written.** SQLite 3.55 turns the whole-number REAL
+  `-9223372036854775808.0` into an INTEGER, which keeps every digit; 3.53
+  kept it a REAL. `Decimal.new("-9223372036854775808.0")` now binds, where
+  it raised `XqliteEcto3.DecimalPrecisionError`.
 
 - **A transaction a `with_xqlite/3` callback left open on its way out of
   a raise no longer confuses the pool.** The callback holds the raw
@@ -1087,9 +1183,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   out of `mix ecto.create`, and a database path that cannot be opened
   raised a `MatchError` out of `mix ecto.load`. Both now return
   `{:error, term}` as their callbacks allow:
-  `{:cannot_create_directory, directory, posix_reason}` for the first,
-  and xqlite's own `{:cannot_open_database, path, code, message}` for
-  the second.
+  `{:cannot_create_directory, %{directory: directory, reason: posix_reason}}`
+  for the first, and xqlite's own
+  `{:cannot_open_database, %{path: path, code: code, message: message}}`
+  for the second.
 
 - **UUID case is documented for all three paths.**
   `XqliteEcto3.Types.UUID` lower-cases on the way in, `Ecto.UUID`
@@ -1262,8 +1359,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   be dumped" message it prints for `{:error, term}`. The executable
   is now looked up first (`{:error, {:missing_executable, "sqlite3"}}`),
   and a dump path that cannot be created or written is
-  `{:error, {:cannot_write_dump, path, posix_reason}}` rather than a
-  `File.Error`. The README now states the `sqlite3` requirement.
+  `{:error, {:cannot_write_dump, %{path: path, reason: posix_reason}}}`
+  rather than a `File.Error`. The README now states the `sqlite3` requirement.
 
 - **A negative `:timeout` no longer runs the query unbounded.** A
   non-positive timeout is clamped to zero, so it cancels at once

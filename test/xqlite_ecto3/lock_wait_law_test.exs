@@ -3,7 +3,7 @@ defmodule XqliteEcto3.LockWaitLawTest do
   A pooled call that meets another connection's lock waits as `busy_timeout`
   says and then goes through. A raw control connection holds each run's lock
   and reads the rows back; the moment a call is waiting is the first
-  `{:xqlite_busy, 0, _}` from a busy observer on its connection, never a timer.
+  `{:xqlite_busy, %{retries: 0}}` from a busy observer on its connection, never a timer.
   """
 
   use ExUnit.Case, async: true
@@ -101,7 +101,7 @@ defmodule XqliteEcto3.LockWaitLawTest do
 
     first =
       receive do
-        {:xqlite_busy, 0, _elapsed_ms} -> :waiting
+        {:xqlite_busy, %{retries: 0}} -> :waiting
         {ref, answer} when is_reference(ref) -> {:answered, answer}
       end
 
@@ -189,23 +189,6 @@ defmodule XqliteEcto3.LockWaitLawTest do
     end
   end
 
-  property "both busy shapes wrap with SQLite's message and xqlite's map" do
-    txt = string([0, ?', ?", ?\\, ?a..?z, 0xE9, 0x4E2D, 0x1F600])
-    u64 = integer(0..(2 ** 64 - 1))
-    retry = member_of([:call, :transaction, :none])
-    busy = %{code: integer(), message: txt, retry: retry, retries: u64, elapsed_ms: u64, sql: txt}
-
-    reasons =
-      one_of([
-        tuple({constant(:database_busy), optional_map(busy, [:sql])}),
-        tuple({constant(:database_locked), fixed_map(%{code: integer(), message: txt})})
-      ])
-
-    check all({tag, %{message: message} = details} = reason <- reasons, max_runs: @law_runs) do
-      assert %Error{type: ^tag, message: ^message, details: ^details} = Error.wrap(reason)
-    end
-  end
-
   test "a busy answer keeps SQLite's message and xqlite's map" do
     busy = %{code: 5, message: "database is locked", retry: :call, retries: 3, elapsed_ms: 12}
 
@@ -227,7 +210,7 @@ defmodule XqliteEcto3.LockWaitLawTest do
       release!(ctx.controls[mode])
 
       assert %Error{type: :database_busy, details: %{retry: :transaction}} = outcome
-      refute_received {:xqlite_busy, _, _}
+      refute_received {:xqlite_busy, %{}}
       assert {:ok, %{rows: [[1]]}} = LockRepo.query("SELECT 1")
       assert rows_with(ctx.controls[mode], id) == 0
     end

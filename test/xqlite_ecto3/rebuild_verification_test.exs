@@ -211,23 +211,23 @@ defmodule XqliteEcto3.RebuildVerificationTest do
     end
 
     test "a trigger that was not re-created" do
-      before = snapshot(triggers: [{"main", "widgets_touch"}])
+      before = snapshot(triggers: [%{db_name: "main", name: "widgets_touch"}])
       actual = %{before | triggers: []}
 
       assert {:error, %RebuildVerificationError{} = error} = verify(before, [], actual)
       assert error.construct == :triggers
-      assert error.expected == [{"main", "widgets_touch"}]
+      assert error.expected == [%{db_name: "main", name: "widgets_touch"}]
       assert error.actual == []
     end
 
-    test "a TEMP trigger re-created into the main schema" do
-      before = snapshot(triggers: [{"temp", "widgets_touch"}])
-      actual = %{before | triggers: [{"main", "widgets_touch"}]}
+    test "a TEMP trigger re-created into the main database" do
+      before = snapshot(triggers: [%{db_name: "temp", name: "widgets_touch"}])
+      actual = %{before | triggers: [%{db_name: "main", name: "widgets_touch"}]}
 
       assert {:error, %RebuildVerificationError{} = error} = verify(before, [], actual)
       assert error.construct == :triggers
-      assert error.expected == [{"temp", "widgets_touch"}]
-      assert error.actual == [{"main", "widgets_touch"}]
+      assert error.expected == [%{db_name: "temp", name: "widgets_touch"}]
+      assert error.actual == [%{db_name: "main", name: "widgets_touch"}]
     end
 
     test "a DESC the key recorded and the rebuild flattened" do
@@ -685,6 +685,17 @@ defmodule XqliteEcto3.RebuildVerificationTest do
       end
 
       assert %{autoincrement: true, sequence: 42} = RebuildVerification.read("widgets", query)
+    end
+  end
+
+  describe "reading the triggers" do
+    test "each is a map of its db_name and its name" do
+      query = fn sql, _params ->
+        if String.contains?(sql, "type = 'trigger'"), do: [["temp", "a"], ["main", "b"]], else: []
+      end
+
+      assert %{triggers: [%{db_name: "main", name: "b"}, %{db_name: "temp", name: "a"}]} =
+               RebuildVerification.read("widgets", query)
     end
   end
 

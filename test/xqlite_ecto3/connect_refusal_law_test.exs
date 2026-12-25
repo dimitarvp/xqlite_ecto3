@@ -38,6 +38,7 @@ defmodule XqliteEcto3.ConnectRefusalLawTest do
   @temp_stores [:default, :file, :memory]
   @auto_vacuum_modes [:none, :full, :incremental]
   @transaction_modes [:deferred, :immediate, :exclusive]
+  @hook_kinds [:update, :wal, :commit, :rollback, :progress]
   @int32_max 2_147_483_647
 
   # Atoms that read like a setting but belong to another one, or to nothing.
@@ -182,15 +183,32 @@ defmodule XqliteEcto3.ConnectRefusalLawTest do
   end
 
   describe "hook refusals carry the option or the entry that was refused" do
-    property "a refused progress option names that option and its value" do
-      check all({key, value} <- rejected_progress_option(), max_runs: @law_runs) do
+    property "a refused option of any kind names that option and its value" do
+      check all(
+              kind <- StreamData.member_of(@hook_kinds),
+              {key, value} <- rejected_hook_option(),
+              max_runs: @law_runs
+            ) do
         assert {:error, %XqliteEcto3.Error{type: :invalid_hook_option, details: details}} =
                  Driver.connect(
                    database: ":memory:",
-                   hooks: [progress: {:xq_connect_law_listener, [{key, value}]}]
+                   hooks: [{kind, {:xq_connect_law_listener, [{key, value}]}}]
                  )
 
         assert details == %{key: key, value: value}
+      end
+    end
+
+    test "an option of another kind and an option given twice name the option" do
+      for {opts, details} <- [
+            {[every_n: 5], %{key: :every_n, value: 5}},
+            {[tag: :a, tag: :b], %{key: :tag, value: :a}}
+          ] do
+        assert {:error, %XqliteEcto3.Error{type: :invalid_hook_option, details: ^details}} =
+                 Driver.connect(
+                   database: ":memory:",
+                   hooks: [update: {:xq_connect_law_listener, opts}]
+                 )
       end
     end
 
@@ -208,14 +226,16 @@ defmodule XqliteEcto3.ConnectRefusalLawTest do
       assert details == %{key: :hooks, value: {:frobnicate, :some_listener}}
     end
 
-    test "progress options that are not a keyword list name the hooks key" do
-      assert {:error, %XqliteEcto3.Error{type: :invalid_hook_config, details: details}} =
-               Driver.connect(
-                 database: ":memory:",
-                 hooks: [progress: {:xq_connect_law_listener, [1, 2, 3]}]
-               )
+    test "options that are not a keyword list name the hooks key" do
+      for kind <- @hook_kinds do
+        assert {:error, %XqliteEcto3.Error{type: :invalid_hook_config, details: details}} =
+                 Driver.connect(
+                   database: ":memory:",
+                   hooks: [{kind, {:xq_connect_law_listener, [1, 2, 3]}}]
+                 )
 
-      assert details == %{key: :hooks, value: {:progress, [1, 2, 3]}}
+        assert details == %{key: :hooks, value: {kind, [1, 2, 3]}}
+      end
     end
 
     test "a subscriber name nobody registered names the hooks key and the name" do
@@ -223,6 +243,16 @@ defmodule XqliteEcto3.ConnectRefusalLawTest do
                Driver.connect(database: ":memory:", hooks: [update: :xq_connect_law_absentee])
 
       assert details == %{key: :hooks, value: :xq_connect_law_absentee}
+    end
+
+    test "a name registered to a port is no subscriber" do
+      {:ok, socket} = :gen_udp.open(0)
+      Process.register(socket, :xq_connect_law_port)
+
+      assert {:error, %XqliteEcto3.Error{type: :hook_subscriber_not_registered, details: details}} =
+               Driver.connect(database: ":memory:", hooks: [update: :xq_connect_law_port])
+
+      assert details == %{key: :hooks, value: :xq_connect_law_port}
     end
   end
 
@@ -248,7 +278,7 @@ defmodule XqliteEcto3.ConnectRefusalLawTest do
        @auto_vacuum_modes},
       {:wal_autocheckpoint, :invalid_wal_autocheckpoint, &(is_nil(&1) or &1 in 0..@int32_max),
        []},
-      {:mmap_size, :invalid_mmap_size, &(is_nil(&1) or &1 in 0..0x7FFF0000), []},
+      {:mmap_size, :invalid_mmap_size, &(is_nil(&1) or &1 in 0..68_719_476_736), []},
       {:rich_fk_diagnostics, :invalid_rich_fk_diagnostics, &is_boolean/1, [true, false]},
       {:diagnostics_budget_ms, :invalid_diagnostics_budget_ms, &(is_integer(&1) and &1 >= 0), []},
       {:hooks, :invalid_hooks_config, &is_list/1, []},
@@ -271,7 +301,7 @@ defmodule XqliteEcto3.ConnectRefusalLawTest do
   defp refused_value(accepted?, spellable) do
     [
       StreamData.integer(),
-      StreamData.member_of([2_147_483_648, -2_147_483_649, 0x7FFF0001, 2 ** 64]),
+      StreamData.member_of([2_147_483_648, -2_147_483_649, 68_719_476_737, 2 ** 64]),
       StreamData.member_of(@stray_floats),
       StreamData.string(:ascii, max_length: 8),
       StreamData.member_of(@stray_atoms),
@@ -348,7 +378,7 @@ defmodule XqliteEcto3.ConnectRefusalLawTest do
       StreamData.map(uncarried_pragma_value(), fn {value, _type} ->
         [custom_pragmas: [{:user_version, value}]]
       end),
-      StreamData.map(rejected_progress_option(), &[hooks: [progress: {:xq_absent, [&1]}]]),
+      StreamData.map(rejected_hook_option(), &[hooks: [progress: {:xq_absent, [&1]}]]),
       StreamData.constant(hooks: [update: :xq_connect_law_absentee])
     ])
   end
@@ -363,15 +393,15 @@ defmodule XqliteEcto3.ConnectRefusalLawTest do
     path
   end
 
-  defp rejected_progress_option do
+  defp rejected_hook_option do
     StreamData.one_of([
       StreamData.map(refused_every_n(), fn value -> {:every_n, value} end),
       StreamData.map(refused_tag(), fn value -> {:tag, value} end),
-      unknown_progress_option()
+      unknown_hook_option()
     ])
   end
 
-  defp unknown_progress_option do
+  defp unknown_hook_option do
     gen all(
           key <- StreamData.member_of([:bogus, :everyn, :Tag, :interval]),
           value <- StreamData.integer()

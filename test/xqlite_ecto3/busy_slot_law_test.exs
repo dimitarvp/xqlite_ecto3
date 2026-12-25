@@ -10,8 +10,8 @@ defmodule XqliteEcto3.BusySlotLawTest do
   is trying to write while a second connection holds the write lock:
 
   1. Every registered observer hears the write's wait, each getting a
-     `{:xqlite_busy, 0, _}` message as it starts, and a connection with
-     none receives nothing.
+     `{:xqlite_busy, %{retries: 0}}` message as it starts, and a
+     connection with none receives nothing.
   2. Neither observers nor an authorizer that denies `PRAGMA` change the
      wait: the write waits until `busy_timeout` gives up and comes back
      `%XqliteEcto3.Error{type: :database_busy}` with `retry: :call`, and
@@ -118,7 +118,7 @@ defmodule XqliteEcto3.BusySlotLawTest do
 
   defp drain_busy_messages(heard \\ []) do
     receive do
-      {:xqlite_busy, retries, _elapsed_ms} -> drain_busy_messages([retries | heard])
+      {:xqlite_busy, %{retries: retries}} -> drain_busy_messages([retries | heard])
     after
       0 -> heard
     end

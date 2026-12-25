@@ -645,10 +645,10 @@ defmodule XqliteEcto3.UniqueIndexNamesTest do
   end
 
   # ---------------------------------------------------------------------------
-  # Another schema's table of the same name
+  # Another database's table of the same name
   # ---------------------------------------------------------------------------
 
-  test "a same-named table in an attached schema degrades on the ambiguity" do
+  test "a same-named table in an attached database degrades on the ambiguity" do
     conn = open_conn("attached")
 
     {:ok, _} = XqliteNIF.query(conn, "CREATE TABLE shared (col TEXT)", [])
@@ -663,10 +663,10 @@ defmodule XqliteEcto3.UniqueIndexNamesTest do
 
     assert %Constraint{
              unique_index_names: [],
-             unique_index_lookup: {:unavailable, {:ambiguous_schema, schemas}}
+             unique_index_lookup: {:unavailable, {:ambiguous_database, db_names}}
            } = resolved.details
 
-    assert Enum.sort(schemas) == ["main", "other"]
+    assert Enum.sort(db_names) == ["main", "other"]
     assert Conn.to_constraints(resolved, []) == [unique: "shared_col_index"]
   end
 
@@ -766,7 +766,7 @@ defmodule XqliteEcto3.UniqueIndexNamesTest do
 
       assert is_integer(measurements.duration)
       # Three unique indexes live on the table (v, w, and the autoindex
-      # behind UNIQUE(sku)), so the schema read, one index_list read and
+      # behind UNIQUE(sku)), so the db_name read, one index_list read and
       # three index_info reads; only the one over the violated column is
       # a candidate.
       assert metadata.lookup_status == :ok
@@ -831,7 +831,7 @@ defmodule XqliteEcto3.UniqueIndexNamesTest do
       assert metadata.index_reads == 0
     end
 
-    test "a schema read that cannot name one schema still counts as a read" do
+    test "a db_name read that cannot name one database still counts as a read" do
       attach_lookup_span("uix-shadows", "uix_shadows")
 
       Repo.query!("CREATE TEMP TABLE uix_shadows (v TEXT)")
@@ -840,8 +840,8 @@ defmodule XqliteEcto3.UniqueIndexNamesTest do
       assert {:error, %Error{details: %Constraint{} = details}} =
                Repo.query("INSERT INTO main.uix_shadows(v) VALUES ('x')", [])
 
-      assert {:unavailable, {:ambiguous_schema, schemas}} = details.unique_index_lookup
-      assert Enum.sort(schemas) == ["main", "temp"]
+      assert {:unavailable, {:ambiguous_database, db_names}} = details.unique_index_lookup
+      assert Enum.sort(db_names) == ["main", "temp"]
 
       assert_receive {:lookup_span, [:xqlite_ecto3, :unique_index_names, :stop], _measurements,
                       metadata}
@@ -895,29 +895,49 @@ defmodule XqliteEcto3.UniqueIndexNamesTest do
 
   defp zero_budget_error do
     Error.wrap(
-      {:constraint_violation, :constraint_unique,
-       %{message: "UNIQUE constraint failed: zb_items.v", table: "zb_items", columns: ["v"]}}
+      {:constraint_violation,
+       %{
+         kind: :constraint_unique,
+         message: "UNIQUE constraint failed: zb_items.v",
+         table: "zb_items",
+         columns: ["v"]
+       }}
     )
   end
 
   defp vanished_table_error do
     Error.wrap(
-      {:constraint_violation, :constraint_unique,
-       %{message: "UNIQUE constraint failed: gone.v", table: "gone", columns: ["v"]}}
+      {:constraint_violation,
+       %{
+         kind: :constraint_unique,
+         message: "UNIQUE constraint failed: gone.v",
+         table: "gone",
+         columns: ["v"]
+       }}
     )
   end
 
   defp small_budget_error do
     Error.wrap(
-      {:constraint_violation, :constraint_unique,
-       %{message: "UNIQUE constraint failed: sb_items.v", table: "sb_items", columns: ["v"]}}
+      {:constraint_violation,
+       %{
+         kind: :constraint_unique,
+         message: "UNIQUE constraint failed: sb_items.v",
+         table: "sb_items",
+         columns: ["v"]
+       }}
     )
   end
 
   defp shared_error do
     Error.wrap(
-      {:constraint_violation, :constraint_unique,
-       %{message: "UNIQUE constraint failed: shared.col", table: "shared", columns: ["col"]}}
+      {:constraint_violation,
+       %{
+         kind: :constraint_unique,
+         message: "UNIQUE constraint failed: shared.col",
+         table: "shared",
+         columns: ["col"]
+       }}
     )
   end
 

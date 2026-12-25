@@ -18,7 +18,8 @@ defmodule XqliteEcto3.RebuildVerificationError do
       `:indexes`, `:triggers`, `:table_options`, `:autoincrement`, `:rowid`
       or `:sequence`.
     * `column` — the column involved, for the per-column constructs.
-    * `expected` / `actual` — the predicted and observed values.
+    * `expected` / `actual` — the predicted and observed values; for
+      `:triggers`, two lists of `%{db_name: db_name, name: name}`.
   """
 
   defexception [:table, :construct, :column, :expected, :actual]
@@ -132,7 +133,7 @@ defmodule XqliteEcto3.RebuildVerification do
           foreign_keys: [foreign_key()],
           unique_constraints: [[index_column()]],
           indexes: %{schema: [String.t()], index_list: [String.t()]},
-          triggers: [{String.t(), String.t()}],
+          triggers: [%{db_name: String.t(), name: String.t()}],
           table_options: %{without_rowid: boolean(), strict: boolean()},
           autoincrement: boolean(),
           rowid: rowid(),
@@ -339,9 +340,9 @@ defmodule XqliteEcto3.RebuildVerification do
     |> Enum.sort()
   end
 
-  # Trigger identity includes the schema: a TEMP trigger on the table lives
+  # Trigger identity includes the database: a TEMP trigger on the table lives
   # in sqlite_temp_schema and must come back as TEMP after a rebuild, so a
-  # name-only compare would miss a trigger migrating between schemas.
+  # name-only compare would miss a trigger migrating between databases.
   defp read_triggers(table_name, query) do
     rows =
       query.(
@@ -354,8 +355,8 @@ defmodule XqliteEcto3.RebuildVerification do
       )
 
     rows
-    |> Enum.map(fn [schema, object_name] -> {schema, object_name} end)
     |> Enum.sort()
+    |> Enum.map(fn [db_name, object_name] -> %{db_name: db_name, name: object_name} end)
   end
 
   defp read_table_options(table_name, query) do

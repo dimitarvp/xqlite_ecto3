@@ -38,8 +38,9 @@ defmodule XqliteEcto3.RebuildRefusedError do
     * `violations` — the `PRAGMA foreign_key_check` rows left behind, for
       `:foreign_key_violations`. `[]` for every other reason.
     * `details` — the facts that do not fit a single-value field, per reason:
-      `:dependents` (`{type, name}` pairs) for `:dependents_exist`,
-      `:referencing` (`{table, on-delete action}` pairs) for
+      `:dependents` (a list of `%{type: type, name: name}`) for
+      `:dependents_exist`, `:referencing` (a list of
+      `%{table: table, on_delete: action}`) for
       `:incoming_action_on_populated`, `:removed` (the columns that lost key
       membership) for `:primary_key_removed`, `:kept` and `:granted` for
       `:key_already_granted`, `:old_affinity` / `:new_affinity` /

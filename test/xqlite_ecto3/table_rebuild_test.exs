@@ -487,7 +487,7 @@ defmodule XqliteEcto3.TableRebuildTest do
           run_alter(:rb_viewed, [{:modify, :v, :string, [null: true]}])
         end)
 
-      assert error.details.dependents == [{"view", "rb_v"}]
+      assert error.details.dependents == [%{type: "view", name: "rb_v"}]
 
       assert %{rows: [[1]]} = TestRepo.query!("SELECT count(*) FROM rb_viewed")
 
@@ -527,7 +527,7 @@ defmodule XqliteEcto3.TableRebuildTest do
           run_alter(:rb_trg_target, [{:modify, :v, :string, [null: true]}])
         end)
 
-      assert error.details.dependents == [{"trigger", "rb_trg_foreign"}]
+      assert error.details.dependents == [%{type: "trigger", name: "rb_trg_foreign"}]
     end
 
     test "removing every primary-key column refuses, leaving the table intact" do

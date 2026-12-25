@@ -113,7 +113,7 @@ defmodule XqliteEcto3.StructureTest do
     on_exit(fn -> File.rm(dump_path) end)
     File.write!(dump_path, "CREATE TABLE loaded (id INTEGER);")
 
-    assert {:error, {:cannot_open_database, ^db, _code, _message}} =
+    assert {:error, {:cannot_open_database, %{path: ^db}}} =
              XqliteEcto3.structure_load("priv", database: db, dump_path: dump_path)
   end
 
@@ -185,7 +185,7 @@ defmodule XqliteEcto3.StructureTest do
     XqliteNIF.close(conn)
     File.write!(blocker, "not a directory")
 
-    assert {:error, {:cannot_write_dump, ^dump_path, reason}} =
+    assert {:error, {:cannot_write_dump, %{path: ^dump_path, reason: reason}}} =
              XqliteEcto3.structure_dump("priv", database: db, dump_path: dump_path)
 
     # File.mkdir_p/1 names a file in the way :enotdir on Elixir 1.19+ and

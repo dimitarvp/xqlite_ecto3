@@ -3,7 +3,7 @@
 Status of every exclusion from the shared ecto/ecto_sql integration test
 suite — the tag table first, then the location-scoped single-test
 exclusions, then the two whole-file skips. Bundled SQLite version:
-**3.53.2**. Shared files loaded: **16/18** (see "Whole-file skips").
+**3.55.0**. Shared files loaded: **16/18** (see "Whole-file skips").
 
 | Tag | Status | Notes |
 |-----|--------|-------|
@@ -20,7 +20,7 @@ exclusions, then the two whole-file skips. Bundled SQLite version:
 | `:insert_cell_wise_defaults` | supported (7/8) | only `repo.exs:863` actually inserts uneven rows (location-excluded): Ecto pads the missing cell with NULL, so the column DEFAULT never applies. The other seven tagged tests pass and run |
 | `:insert_select` | supported | `insert_all` emits NULL for Ecto-padded uneven rows; trivial WHERE injected to disambiguate `ON CONFLICT` |
 | `:json_extract_path` | supported (4/5, one permanent location exclusion) | untyped boolean SELECTs return 1/0 by design — no load hook exists for untyped selects, so no coercion layer is coming; `type.exs:359` is location-excluded and the sanctioned fix is explicit `type(..., :boolean)` (see json_extract_path_test.exs) |
-| `:like_match_blob` | supported | bundled SQLite 3.53.2 is NOT built with `SQLITE_LIKE_DOESNT_MATCH_BLOBS`; `LIKE` matches BLOB operands, so both tagged `type.exs` tests pass un-excluded. (`:binary` columns are declared BLOB — no affinity — and the storage class follows the value: text for valid UTF-8, blob otherwise; LIKE matches both) |
+| `:like_match_blob` | supported | bundled SQLite 3.55.0 is NOT built with `SQLITE_LIKE_DOESNT_MATCH_BLOBS`; `LIKE` matches BLOB operands, so both tagged `type.exs` tests pass un-excluded. (`:binary` columns are declared BLOB — no affinity — and the storage class follows the value: text for valid UTF-8, blob otherwise; LIKE matches both) |
 | `:lock_for_migrations` | excluded | our `lock_for_migrations/3` is a deliberate no-op passthrough (single-writer SQLite needs no advisory migration lock), so Ecto never raises the pool-size-below-2 `MigrationError` that `migrator.exs:198` asserts on |
 | `:map_type_schemaless` | excluded | JSON stored as TEXT; without schema Ecto cannot invoke the JSON decoder |
 | `:microsecond_precision` | supported (1/5, four permanent location exclusions) | SQLite's `strftime %f` is millisecond-precision; microsecond-exact datetime arithmetic rounds. Non-arithmetic µs round-trips via TEXT storage work fine (see types_test.exs). Not an adapter gap. The tag itself is NOT excluded, because it is over-broad by exactly one: `interval.exs:194` (`datetime_add with microsecond`) passes and now runs. The four tests that genuinely cannot pass are location-excluded instead (`interval.exs:305`, `321`, `333`, `351`) |

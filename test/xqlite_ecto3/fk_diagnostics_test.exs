@@ -370,7 +370,7 @@ defmodule XqliteEcto3.FkDiagnosticsTest do
     # violate at replay time.
     exec!(pid, "INSERT INTO p VALUES (42)")
 
-    reason = {:constraint_violation, :constraint_foreign_key, %{message: "FK failed"}}
+    reason = {:constraint_violation, %{kind: :constraint_foreign_key, message: "FK failed"}}
 
     {:ok, raw} = XqliteNIF.open(db_path(pid))
     on_exit(fn -> XqliteNIF.close(raw) end)
@@ -403,7 +403,7 @@ defmodule XqliteEcto3.FkDiagnosticsTest do
     {:ok, conn} = XqliteNIF.open(path)
     :ok = XqliteNIF.close(conn)
 
-    reason = {:constraint_violation, :constraint_foreign_key, %{message: "FK failed"}}
+    reason = {:constraint_violation, %{kind: :constraint_foreign_key, message: "FK failed"}}
 
     err =
       XqliteEcto3.FkDiagnostics.wrap_with_replay(
@@ -537,8 +537,8 @@ defmodule XqliteEcto3.FkDiagnosticsTest do
 
       replayed =
         XqliteEcto3.FkDiagnostics.wrap_with_replay(
-          {:constraint_violation, :constraint_foreign_key,
-           %{message: "FOREIGN KEY constraint failed"}},
+          {:constraint_violation,
+           %{kind: :constraint_foreign_key, message: "FOREIGN KEY constraint failed"}},
           conn,
           "INSERT INTO ch(id, p_id, b) VALUES (8, 999, zeroblob(40000000))",
           [],
@@ -607,8 +607,8 @@ defmodule XqliteEcto3.FkDiagnosticsTest do
 
   defp replay_orphan(conn, opts) do
     XqliteEcto3.FkDiagnostics.wrap_with_replay(
-      {:constraint_violation, :constraint_foreign_key,
-       %{message: "FOREIGN KEY constraint failed"}},
+      {:constraint_violation,
+       %{kind: :constraint_foreign_key, message: "FOREIGN KEY constraint failed"}},
       conn,
       "INSERT INTO ch(id, p_id) VALUES (7, 999)",
       [],

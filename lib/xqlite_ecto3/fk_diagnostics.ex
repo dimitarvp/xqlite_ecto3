@@ -146,7 +146,7 @@ defmodule XqliteEcto3.FkDiagnostics do
       )
 
   def wrap_with_replay(
-        {:constraint_violation, :constraint_foreign_key, _} = reason,
+        {:constraint_violation, %{kind: :constraint_foreign_key}} = reason,
         conn,
         sql,
         params,
@@ -198,7 +198,7 @@ defmodule XqliteEcto3.FkDiagnostics do
   def wrap_at_commit(reason, conn, budget_ms, remaining_ms \\ :infinity)
 
   def wrap_at_commit(
-        {:constraint_violation, :constraint_foreign_key, _} = reason,
+        {:constraint_violation, %{kind: :constraint_foreign_key}} = reason,
         conn,
         budget_ms,
         remaining_ms

@@ -385,7 +385,7 @@ defmodule XqliteEcto3.CancellationTest do
               run_endless(unquote(call))
             end)
 
-          assert_receive {:xqlite_progress, _count, _elapsed_ms}, 10_000
+          assert_receive {:xqlite_progress, %{ticks: _}}, 10_000
           Process.exit(client, :kill)
 
           assert {:ok, %{rows: [[1]]}} = PoolRepo.query("SELECT 1")
