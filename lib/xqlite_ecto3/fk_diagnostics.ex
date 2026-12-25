@@ -77,6 +77,8 @@ defmodule XqliteEcto3.FkDiagnostics do
   release carry no token and can wait a full `busy_timeout`, outstaying
   the operation's own `:timeout`; through a pool DBConnection's checkout
   deadline then drops the connection with nothing said to the caller.
+  `busy_timeout: :infinity` is not forever: it is 2_147_483_647 ms,
+  about 24.8 days, the most SQLite takes.
   Cost in table size: `foreign_key_check` scans every FK-bearing table
   in the database, and the replay runs it twice (the baseline and the
   post-statement read), so the diagnosed error path is linear in total

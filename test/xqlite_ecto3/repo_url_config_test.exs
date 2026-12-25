@@ -27,6 +27,12 @@ defmodule XqliteEcto3.RepoUrlConfigTest do
              end)
   end
 
+  test "busy_timeout=infinity in the URL is the longest wait SQLite takes" do
+    start_supervised!({UrlRepo, url: "sqlite::memory:?busy_timeout=infinity", pool_size: 1})
+
+    assert XqliteEcto3.with_xqlite(UrlRepo, &Xqlite.get_busy_timeout/1) == {:ok, 2_147_483_647}
+  end
+
   test "nil and empty :url are tolerated (env var not set)" do
     start_supervised!({UrlRepo, url: nil, database: ":memory:", pool_size: 1})
 

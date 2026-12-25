@@ -93,8 +93,14 @@ defmodule XqliteEcto3.DriverConnectPragmasTest do
       assert pragma!(max.conn, "busy_timeout") == 2_147_483_647
     end
 
-    test "out-of-range and non-integer values are structured connect errors" do
-      for bad <- [:infinity, -1, 2_147_483_648, "3000", 1500.5] do
+    test ":infinity connects and reads back as the most SQLite takes" do
+      state = connect!(database: tmp_db!("busy_infinity"), busy_timeout: :infinity)
+
+      assert pragma!(state.conn, "busy_timeout") == 2_147_483_647
+    end
+
+    test "out-of-range values and other non-integers are structured connect errors" do
+      for bad <- [:forever, -1, 2_147_483_648, "3000", 1500.5] do
         assert {:error, %XqliteEcto3.Error{type: :invalid_busy_timeout}} =
                  Driver.connect(database: tmp_db!("busy_bad"), busy_timeout: bad)
       end

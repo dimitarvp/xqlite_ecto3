@@ -150,6 +150,8 @@ defmodule XqliteEcto3.Driver do
 
   defp validate_connection_mode(other), do: {:error, {:invalid_connection_mode, {:mode, other}}}
 
+  defp validate_busy_timeout(:infinity), do: {:ok, 2_147_483_647}
+
   defp validate_busy_timeout(ms) when is_integer(ms) and ms >= 0 and ms <= 2_147_483_647 do
     {:ok, ms}
   end

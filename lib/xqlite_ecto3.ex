@@ -434,7 +434,9 @@ defmodule XqliteEcto3 do
   connection, the same read-back caveat `PRAGMA wal_autocheckpoint`
   has; `Xqlite.get_busy_timeout/1` reads the wait the connection keeps.
   `PRAGMA busy_timeout = N`, through `Repo.query/3` or on the handle,
-  sets that wait as `Xqlite.put_busy_timeout/2` does.
+  sets that wait as `Xqlite.put_busy_timeout/2` does. `:infinity`, in the
+  `busy_timeout` repo option as in that function, is not forever: it is
+  2_147_483_647 ms, about 24.8 days, the most SQLite takes.
 
   A raw `XqliteNIF` call on the handle never waits: where the `Xqlite`
   function would wait, it answers `{:error, {:database_busy, map}}`

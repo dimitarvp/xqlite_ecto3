@@ -536,6 +536,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `type: :sqlite_failure`. The table rebuild still rejects a table that
   carries a CHECK, so put a `modify` of that table before the constraint.
 
+- **The `busy_timeout` option takes `:infinity`, and a URL takes
+  `busy_timeout=infinity`.** It is not forever: the connection waits
+  2_147_483_647 ms, about 24.8 days, the most SQLite takes, as with
+  xqlite's own `busy_timeout`. Both were rejected before. The URL takes
+  the word in lower case only, as `timeout=infinity` does. A
+  `busy_timeout` in `custom_pragmas` still takes an integer only.
+
 - **`XqliteEcto3.binary_id_storage/0`.** The one reader for `config
   :xqlite_ecto3, :binary_id_storage`, now public: the `:binary_id`
   dumper, the loader, the migration column type and the
@@ -1638,13 +1645,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `{:transaction_mode_as_connection_mode, _}`; the config key for
   transactions is `default_transaction_mode:`.
 
-- **`busy_timeout=infinity` is rejected by the URL parser instead of
-  failing at connect.** The parser documented and produced
-  `:infinity`, which connect-time validation then refused, so the
-  documented URL could never open a connection. `busy_timeout` is
-  integer-only end to end; `timeout` and `connect_timeout` keep
-  `infinity`.
-
 - **A transaction-status read failure on the error path disconnects.**
   The rollback guard used to fail open when it could not read
   SQLite's transaction state (a closed or poisoned handle), keeping
@@ -1699,13 +1699,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`busy_timeout` repo config is validated at connect.** SQLite
   stores the timeout as a C int and silently clamps negatives and
-  values past 2_147_483_647 to 0 — so `busy_timeout: :infinity` (or
-  `3_000_000_000`, "wait basically forever") connected fine and then
-  never waited on a single lock, failing every contended statement
-  immediately. Non-integers (`:infinity`, strings, floats) and
-  out-of-range integers are now structured connect errors
-  (`type: :invalid_busy_timeout`); `2_147_483_647` ms (~24.8 days)
-  is the accepted way to spell "wait forever".
+  values past 2_147_483_647 to 0 — so `busy_timeout: 3_000_000_000`
+  connected fine and then never waited on a single lock, failing every
+  contended statement immediately. An out-of-range integer, and any
+  other value that is neither an integer nor `:infinity`, is now a
+  structured connect error (`type: :invalid_busy_timeout`). The longest
+  wait is 2_147_483_647 ms, about 24.8 days, which `:infinity` stands
+  for.
 
 - **Decimal parameters now bind as numbers, so comparisons are
   correct everywhere.** They previously bound as TEXT; a direct

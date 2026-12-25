@@ -190,6 +190,8 @@ Pick the layer that matches your observability question:
   hidden here; under write contention on a rollback-journal database
   a single read of either can still wait up to one `busy_timeout`,
   and `diagnostics_budget_ms` bounds what follows it.
+  `busy_timeout: :infinity` is not forever: it is 2_147_483_647 ms,
+  about 24.8 days, the most SQLite takes.
 
 ## Sample handlers
 

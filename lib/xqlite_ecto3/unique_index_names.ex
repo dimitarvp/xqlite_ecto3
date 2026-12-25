@@ -121,7 +121,9 @@ defmodule XqliteEcto3.UniqueIndexNames do
   the operation can outstay its own `:timeout`; through a pool that
   means DBConnection's checkout deadline drops the connection while
   the caller is told nothing about
-  it. WAL databases do not block these reads. Past the cap or the
+  it. `busy_timeout: :infinity` is not forever: it is 2_147_483_647 ms,
+  about 24.8 days, the most SQLite takes. WAL databases do not block
+  these reads. Past the cap or the
   allowance the emitted name reverts to the conventional derived one,
   so a changeset that declares a custom index name on such a table
   must declare the derived name too.

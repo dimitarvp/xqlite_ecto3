@@ -103,12 +103,15 @@ defmodule XqliteEcto3.URLTest do
       assert opts[:busy_timeout] == 0
     end
 
-    test "rejects `infinity` — the driver refuses it at connect" do
+    test "busy_timeout accepts `infinity`, in lower case only" do
+      assert {:ok, opts} = URL.parse("sqlite:///x?busy_timeout=infinity")
+      assert opts[:busy_timeout] == :infinity
+
       assert {:error,
               %URLError{
                 reason: {:invalid_option, %{key: "busy_timeout", reason: :not_an_integer}}
               }} =
-               URL.parse("sqlite:///x?busy_timeout=infinity")
+               URL.parse("sqlite:///x?busy_timeout=Infinity")
     end
 
     test "timeout: rejects negative integer" do
