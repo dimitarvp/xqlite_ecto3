@@ -86,7 +86,7 @@ defmodule XqliteEcto3.FkDiagnosticsTest do
 
   test "a statement timeout past the reserve still diagnoses the violation", %{pid: pid} do
     assert {:error, %Error{details: %Constraint{} = d}} =
-             Conn.query(pid, "INSERT INTO ch VALUES (1, 999)", [], timeout: 50)
+             Conn.query(pid, "INSERT INTO ch VALUES (1, 999)", [], timeout: 400)
 
     assert d.fk_diagnostics == :ok
     assert [%FkViolation{child_table: "ch", parent_table: "p", fk_id: 0}] = d.fk_violations

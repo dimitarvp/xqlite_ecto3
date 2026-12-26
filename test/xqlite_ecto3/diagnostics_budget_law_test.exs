@@ -31,9 +31,10 @@ defmodule XqliteEcto3.DiagnosticsBudgetLawTest do
   the statement that failed, so what is left of that statement's
   timeout caps the allowance: each spends the smaller of the
   configured allowance and what the deadline leaves once a fixed
-  reserve is set aside for the error path that follows. Only a
-  deadline already inside that reserve skips a diagnosis whole. A
-  configured allowance of `0` still means off, deadline or no
+  reserve is set aside for the error path that follows. A deadline
+  already inside that reserve skips a diagnosis whole, and so does, for
+  the replay, a statement that itself ran longer than that: nothing can
+  stop its second run. A configured allowance of `0` still means off, deadline or no
   deadline. Both sides of that pair are pinned: a deadline tighter
   than the allowance takes over, and a deadline with room to spare
   leaves the configured allowance in charge.
@@ -374,6 +375,39 @@ defmodule XqliteEcto3.DiagnosticsBudgetLawTest do
     end
   end
 
+  test "a write of one second does not run again on an allowance of half a second" do
+    assert FkDiagnostics.second_run_allowance(1_015, 500, :infinity) ==
+             {:skip, {:too_slow_to_run_again, %{first_run_ms: 1_015, allowance_ms: 500}}}
+  end
+
+  property "the second run is allowed exactly when the first run fits the allowance" do
+    check all(
+            first_run_ms <- integer(0..60),
+            budget_ms <- integer(0..60),
+            remaining_ms <- one_of([constant(:infinity), integer(-10..80)]),
+            spent_ms <- one_of([constant(0), integer(0..60)]),
+            max_runs: @uncontended_runs
+          ) do
+      left_ms = if is_integer(remaining_ms), do: remaining_ms - @reserve_ms, else: budget_ms
+      allowance_ms = min(budget_ms, left_ms)
+
+      case FkDiagnostics.second_run_allowance(first_run_ms, budget_ms, remaining_ms, spent_ms) do
+        {:run, ^allowance_ms} ->
+          assert spent_ms + first_run_ms <= allowance_ms and allowance_ms > 0
+
+        {:skip, {:too_slow_to_run_again, durations}} ->
+          assert durations == %{first_run_ms: first_run_ms, allowance_ms: allowance_ms - spent_ms}
+          assert spent_ms + first_run_ms > allowance_ms and allowance_ms > 0
+
+        {:skip, {:deadline_near, ^remaining_ms}} ->
+          assert left_ms <= 0
+
+        {:skip, :diagnostics_disabled} ->
+          assert budget_ms == 0
+      end
+    end
+  end
+
   # --- 4. a read the allowance outlives is cancelled --------------------------
 
   # A database big enough that one PRAGMA foreign_key_check outlives a
@@ -451,6 +485,18 @@ defmodule XqliteEcto3.DiagnosticsBudgetLawTest do
       end
     end
 
+    test "a write that fits the allowance does not run again once the scan has used some of it",
+         context do
+      error = replay(context.scan_conn, 60_000, :infinity, first_run_ms: 60_000)
+
+      assert %Constraint{fk_violations: [], fk_diagnostics: {:unavailable, reason}} =
+               error.details
+
+      assert {:too_slow_to_run_again, %{first_run_ms: 60_000, allowance_ms: left_ms}} = reason
+      assert left_ms < 60_000
+      assert {:ok, false} = XqliteNIF.transaction_status(context.scan_conn)
+    end
+
     # Through a pool the caller's own deadline is also DBConnection's
     # checkout deadline: a diagnosis that outstayed it would cost the
     # connection and report nothing about the violation. A small budget
@@ -507,7 +553,7 @@ defmodule XqliteEcto3.DiagnosticsBudgetLawTest do
     {result, elapsed_ms}
   end
 
-  defp replay(conn, budget, remaining_ms \\ :infinity) do
+  defp replay(conn, budget, remaining_ms \\ :infinity, opts \\ []) do
     FkDiagnostics.wrap_with_replay(
       {:constraint_violation,
        %{kind: :constraint_foreign_key, message: "FOREIGN KEY constraint failed"}},
@@ -515,7 +561,8 @@ defmodule XqliteEcto3.DiagnosticsBudgetLawTest do
       "INSERT INTO bud_children (id, p_id) VALUES (7, 999)",
       [],
       budget,
-      remaining_ms
+      remaining_ms,
+      opts
     )
   end
 
@@ -548,5 +595,6 @@ defmodule XqliteEcto3.DiagnosticsBudgetLawTest do
 
   defp stopped_inside_the_allowance?({:unavailable, :operation_cancelled}), do: true
   defp stopped_inside_the_allowance?({:unavailable, {:diagnostics_budget_exceeded, _}}), do: true
+  defp stopped_inside_the_allowance?({:unavailable, {:too_slow_to_run_again, _}}), do: true
   defp stopped_inside_the_allowance?(_other), do: false
 end

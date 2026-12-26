@@ -53,6 +53,12 @@ defmodule XqliteEcto3.FkDiagnostics do
   so does a deadline already inside that reserve
   (`{:unavailable, {:deadline_near, remaining_ms}}`).
 
+  Nothing can stop the second run, so the time the first one took, lock
+  waits included, must fit the allowance, and again what the baseline scan
+  left of it. If not, the answer is `{:unavailable, {:too_slow_to_run_again,
+  %{first_run_ms: first_run_ms, allowance_ms: allowance_ms}}}`, where
+  `allowance_ms` is what was left for the second run.
+
   Two things hold the chain to that allowance. Every step is preceded
   by a clock reading, so a chain of finished steps stops as soon as
   the allowance is spent, degrading to
@@ -123,9 +129,10 @@ defmodule XqliteEcto3.FkDiagnostics do
 
   Non-FK reasons wrap exactly as `XqliteEcto3.Error.wrap/1` would.
 
-  `opts` takes one key, `:cancel_token`: the token the diagnosis runs
+  `opts` takes `:first_run_ms`, how long the statement ran before it
+  failed (0 when absent), and `:cancel_token`: the token the diagnosis runs
   under, in place of the one it creates for itself. The adapter never
-  passes it — it is how a test hands the replay's reads a token that is
+  passes a token — it is how a test hands the replay's reads one that is
   already cancelled.
   """
   @spec wrap_with_replay(
@@ -156,14 +163,15 @@ defmodule XqliteEcto3.FkDiagnostics do
         remaining_ms,
         opts
       ) do
-    collect_fun = fn deadline -> replay(conn, sql, params, deadline) end
+    first_run_ms = Keyword.get(opts, :first_run_ms, 0)
+    collect_fun = fn deadline -> replay(conn, sql, params, first_run_ms, deadline) end
 
     enrich(
       Error.wrap(reason),
       collect_fun,
       conn,
       :replay,
-      {budget_ms, remaining_ms},
+      {first_run_ms, budget_ms, remaining_ms},
       Keyword.get(opts, :cancel_token)
     )
   end
@@ -243,11 +251,25 @@ defmodule XqliteEcto3.FkDiagnostics do
 
   defp runnable({budget_ms, _remaining_ms}), do: {:run, budget_ms}
 
+  defp runnable({first_run_ms, budget_ms, remaining_ms}),
+    do: second_run_allowance(first_run_ms, budget_ms, remaining_ms)
+
   defp spendable(remaining_ms, spend_ms) when spend_ms <= 0 do
     {:skip, {:deadline_near, remaining_ms}}
   end
 
   defp spendable(_remaining_ms, spend_ms), do: {:run, spend_ms}
+
+  @doc false
+  @spec second_run_allowance(integer(), integer(), integer() | :infinity, integer()) ::
+          {:run, pos_integer()} | {:skip, term()}
+  def second_run_allowance(first_run_ms, budget_ms, remaining_ms, spent_ms \\ 0) do
+    with {:run, spend_ms} when spent_ms + first_run_ms > spend_ms <-
+           runnable({budget_ms, remaining_ms}) do
+      durations = %{first_run_ms: first_run_ms, allowance_ms: spend_ms - spent_ms}
+      {:skip, {:too_slow_to_run_again, durations}}
+    end
+  end
 
   defp spanned(details, collect_fun, conn, mode, budget_ms, token) do
     start_md = %{conn: conn, mode: mode}
@@ -298,6 +320,7 @@ defmodule XqliteEcto3.FkDiagnostics do
   defp run_collect(collect_fun, deadline) do
     case collect_fun.(deadline) do
       {:error, reason} -> {{:unavailable, reason}, []}
+      {:skip, reason} -> {{:unavailable, reason}, []}
       {status, violations} -> {status, violations}
     end
   end
@@ -327,14 +350,16 @@ defmodule XqliteEcto3.FkDiagnostics do
   defp violations_total(_status, violations), do: length(violations)
 
   # The middle step is the caller's own write and takes no token: see
-  # the moduledoc on why it is left out of the allowance.
-  defp replay(conn, sql, params, {_started_at_ms, _budget_ms, tokens} = deadline) do
+  # the moduledoc on why its first run has to fit the allowance instead.
+  defp replay(conn, sql, params, first_run_ms, {started_at_ms, budget_ms, tokens} = deadline) do
     result =
       with :ok <- NIF.savepoint(conn, @diag_savepoint),
            {:ok, _} <- NIF.set_pragma(conn, "defer_foreign_keys", true),
            :ok <- within_budget(deadline),
            {:ok, %{rows: baseline}} <- read(conn, "PRAGMA foreign_key_check", tokens),
+           spent_ms = System.monotonic_time(:millisecond) - started_at_ms,
            :ok <- within_budget(deadline),
+           {:run, _} <- second_run_allowance(first_run_ms, budget_ms, :infinity, spent_ms),
            {:ok, _} <- replay_write(conn, sql, params) do
         collect_violations(conn, deadline, baseline)
       end

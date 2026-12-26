@@ -39,8 +39,8 @@ defmodule XqliteEcto3.FkConstraintDefaultConfigTest do
         "xqlite_ecto3_fk_plain_#{System.pid()}_#{:erlang.unique_integer([:positive])}.db"
       )
 
-    option = context |> Map.take([:rich_fk_diagnostics]) |> Map.to_list()
-    start_supervised!({PlainRepo, [database: db, pool_size: 1] ++ option})
+    options = context |> Map.take([:rich_fk_diagnostics, :diagnostics_budget_ms]) |> Map.to_list()
+    start_supervised!({PlainRepo, [database: db, pool_size: 1] ++ options})
 
     PlainRepo.query!("CREATE TABLE fk_plain_parent (id INTEGER PRIMARY KEY)")
 
@@ -61,6 +61,24 @@ defmodule XqliteEcto3.FkConstraintDefaultConfigTest do
 
     assert meta[:constraint] == :foreign
     assert meta[:constraint_name] == "fk_plain_child_parent_id_fkey"
+  end
+
+  @tag diagnostics_budget_ms: 1
+  test "a write that ran longer than its allowance is not run a second time" do
+    slow_write =
+      "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000000) " <>
+        "INSERT INTO fk_plain_child (parent_id) SELECT 999 FROM n"
+
+    assert {:error, %XqliteEcto3.Error{details: details}} = PlainRepo.query(slow_write)
+
+    assert %XqliteEcto3.Error.Constraint{
+             subtype: :constraint_foreign_key,
+             fk_violations: [],
+             fk_diagnostics: {:unavailable, {:too_slow_to_run_again, durations}}
+           } = details
+
+    assert %{first_run_ms: first_run_ms, allowance_ms: 1} = durations
+    assert first_run_ms > 1
   end
 
   @tag rich_fk_diagnostics: false

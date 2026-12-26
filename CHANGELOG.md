@@ -124,9 +124,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The reads stop after `diagnostics_budget_ms` (500 by default). When they
   do not finish, as on a large database, the call raises
   `%XqliteEcto3.Error{}` as before, with
-  `fk_diagnostics: {:unavailable, reason}` in `details`. Set
-  `rich_fk_diagnostics: false` to keep the old behaviour, or a smaller
-  budget to wait less.
+  `fk_diagnostics: {:unavailable, reason}` in `details`. Nothing can stop
+  the second run of the statement, so it starts only when the time the
+  first run took still fits that budget and what the statement's
+  `:timeout` leaves. When it does not fit, the same error comes back with
+  the reason `{:too_slow_to_run_again, %{first_run_ms: first_run_ms,
+  allowance_ms: allowance_ms}}`. Set `rich_fk_diagnostics: false` to keep
+  the old behaviour, or a smaller budget to wait less.
 
 - **Breaking, pre-1.0: a message of the `hooks:` option is `{kind, map}`,
   and the map always holds `:tag`.** xqlite 0.17 sends them that way.
@@ -1062,7 +1066,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   500 ms no longer costs a changeset the real index name, and a
   declared `unique_constraint(:field, name: ...)` keeps converting.
   The foreign-key replay follows the same rule (see the entry below on
-  what bounds its reads). A statement with no timeout is never skipped,
+  what bounds its reads). A statement with no timeout is never skipped for its deadline,
   and an allowance of `0` is still off.
 
 - **A rollback with no transaction left answers the transaction
@@ -1305,8 +1309,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Repo.insert/2` re-raised the raw `%XqliteEcto3.Error{}`. It now
   spends the smaller of the allowance and what the deadline leaves once
   a 20 ms reserve is set aside — the rule the unique-index-name lookup
-  already follows — and is skipped only for an allowance of `0` or a
-  deadline already inside that reserve. What kept the skip in place was
+  already follows — and is skipped for an allowance of `0`, for a
+  deadline already inside that reserve, or for a statement whose own run
+  was too long to be repeated in that time. What kept the skip in place was
   the cost of `PRAGMA foreign_key_check`, which scans every table in
   the database; every read of the diagnosis now runs under a cancel
   token fired at the allowance instead, so a scan too slow to finish

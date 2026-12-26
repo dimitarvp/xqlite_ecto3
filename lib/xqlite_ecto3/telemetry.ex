@@ -145,9 +145,9 @@ defmodule XqliteEcto3.Telemetry do
   `violations_total` the real number), or `:unavailable` (the diagnosis
   failed; the original error is surfaced regardless).
   Fires after a foreign-key violation, and not at all with
-  `rich_fk_diagnostics: false`, when `diagnostics_budget_ms` is `0`, or
+  `rich_fk_diagnostics: false`, when `diagnostics_budget_ms` is `0`,
   when the failed statement's own deadline is already inside the 20 ms
-  reserve.
+  reserve, or when the statement ran longer than it may run again.
 
       [:xqlite_ecto3, :unique_index_names, :start | :stop | :exception]
         measurements: %{monotonic_time, duration}

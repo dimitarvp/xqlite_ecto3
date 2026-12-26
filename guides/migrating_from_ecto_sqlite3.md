@@ -116,10 +116,11 @@ XqliteEcto3 looks for the rows that caused it and gives the constraint
 Ecto's conventional name, `<table>_<column>_fkey`, so
 `foreign_key_constraint/3`, `assoc_constraint/3` and
 `no_assoc_constraint/3` convert. A violation the changeset does not
-declare raises `Ecto.ConstraintError`. When the search does not finish
-within `diagnostics_budget_ms` (500 by default), as on a large
-database, or is turned off with `rich_fk_diagnostics: false`, the
-structured `XqliteEcto3.Error` is raised instead. The README's "Rich FK
+declare raises `Ecto.ConstraintError`. When the write itself took longer
+than `diagnostics_budget_ms` (500 by default), when the search does not
+finish within it, as on a large database, or when the search is turned
+off with `rich_fk_diagnostics: false`, the structured
+`XqliteEcto3.Error` is raised instead. The README's "Rich FK
 diagnostics" says what the search costs.
 
 NOT NULL: a violation raises the structured `XqliteEcto3.Error`

@@ -36,7 +36,7 @@ read out of the file it names. Paths are relative to `lib/xqlite_ecto3/`.
   `UnsupportedDefaultError`, `UnsupportedTypeError`, `DecimalPrecisionError`.
 - `error.ex` — `XqliteEcto3.Error` and the payload structs `Error.Constraint`,
   `Error.SqliteFailure`, `Error.Input`, `Error.FkViolation`; `wrap/1` turns any
-  xqlite reason into one. `fk_diagnostics.ex` (`wrap_with_replay/6`,
+  xqlite reason into one. `fk_diagnostics.ex` (`wrap_with_replay/7`,
   `wrap_at_commit/4`) and `unique_index_names.ex` (`resolve/4`) are the
   error-path enrichments.
 - `rebuild_verification.ex` — `read/2`, `verify/3`, and the predicates the
@@ -184,7 +184,7 @@ keeping the structured details SQLite gave with
 ### 5. Errors, and the two reads on the error path
 
 `Error.wrap/1` produces `%XqliteEcto3.Error{type:, message:, details:}`;
-`Driver.wrap_execute_error/5` then runs `UniqueIndexNames.resolve/4` always and
+`Driver.wrap_execute_error/6` then runs `UniqueIndexNames.resolve/4` always and
 `FkDiagnostics` unless `rich_fk_diagnostics: false`, and stamps
 `:statement`. It runs only on a connection the disconnect verdict kept (flow
 4). `Ecto.Adapters.SQL`
@@ -195,8 +195,12 @@ or `[]` — an empty list makes ecto_sql re-raise the structured error, which is
 what NOT NULL and unnamed foreign-key violations do.
 `UniqueIndexNames.resolve/4` and `FkDiagnostics` both spend the smaller
 of the repo's `:diagnostics_budget_ms` and what the statement's remaining
-deadline leaves less a 20 ms reserve, and are skipped only for a budget of
-`0` or a deadline already inside that reserve. `FkDiagnostics` additionally
+deadline leaves less a 20 ms reserve, and are skipped for a budget of `0` or
+a deadline already inside that reserve. The replay is also skipped when the
+statement itself ran longer than that allowance, and it stops before the
+second run when the baseline read left less than the first run took
+(`FkDiagnostics.second_run_allowance/3`, asked both times).
+`FkDiagnostics` additionally
 runs every read of its chain under a cancel token fired at that allowance,
 its `foreign_key_check` read being a scan of every table; the replayed
 statement itself is a write and stays uncancelled, because SQLite rolls
@@ -206,7 +210,7 @@ names, reads `pragma_table_list` to find the table's database (more than one
 degrades), then runs `PRAGMA index_list` and `PRAGMA index_info` per unique
 index, qualified with that `db_name`; on SQLite's index-name message form it
 fills `table` and `columns` from `sqlite_schema` and `index_info`.
-`FkDiagnostics.wrap_with_replay/6` opens the reserved savepoint
+`FkDiagnostics.wrap_with_replay/7` opens the reserved savepoint
 `xqlite_fk_diag`, defers foreign keys, takes a `PRAGMA foreign_key_check`
 baseline, replays the failed statement, checks again, and keeps only rows the
 baseline did not have — by `{child_table, fk_id}` group counts first, with the
@@ -216,7 +220,7 @@ and so has no baseline: it reports every orphan the check finds.
 `Driver.wrap_commit_error/2` calls it at arity 3, so the commit
 DBConnection itself issues has no statement deadline and runs on the
 configured budget alone; only a `COMMIT` the caller ran as raw SQL
-reaches it through `diagnose_fk/5` with a deadline.
+reaches it through `diagnose_fk/6` with a deadline.
 
 ### 6. Connect, and URLs
 
@@ -437,7 +441,7 @@ half. Producers are relative to `lib/xqlite_ecto3/`, pins to
 | `decimal-numeric-bind` | A `Decimal` of any width or exponent binds as an exact int64 or float64, never as text; one with no exact form raises. | `decimal_precision.ex:bind_form/1` | `decimal_precision_test.exs: "an int64 whole number stores as an exact INTEGER"` |
 | `binary-id-storage` | `config :xqlite_ecto3, :binary_id_storage` governs the `:binary_id` dumper/loader chain, the `Ecto.UUID` dumper, the migration column type and the query-parameter `CAST` together, and every one of them reads it through the one public `XqliteEcto3.binary_id_storage/0`, which refuses a value that is neither `:string` nor `:binary`. Under `:binary` every UUID kind binds a `%Xqlite.Blob{}`, so the storage class never depends on the bytes. Sixteen raw bytes going in are a UUID in either mode; coming out they are expanded only under `:binary`. | `xqlite_ecto3.ex:binary_id_storage/0` | `binary_id_storage_test.exs: ":binary_id and :uuid map to BLOB when :binary"`, `"every run-time reader goes through that reader"` |
 | `busy-timeout-int32` | `busy_timeout` must be an integer in `0..2_147_483_647`, outside which SQLite clamps to 0 and stops waiting, or `:infinity`, which is not forever: the connection gets 2_147_483_647 ms, about 24.8 days, the most SQLite takes. | `driver.ex:validate_busy_timeout/1` | `driver_connect_pragmas_test.exs: "the int32 boundaries connect and read back exactly"`, `":infinity connects and reads back as the most SQLite takes"` |
-| `diagnostics-budget-is-a-repo-option` | The unique-index-name lookup and the FK-diagnostics replay spend at most `:diagnostics_budget_ms` (default 500; `0` turns both off), checked before every read; `busy_timeout` is not consulted for it. The failed statement's remaining deadline caps it: each spends the smaller of the two less a 20 ms reserve and skips only inside that reserve. The replay's reads also carry a cancel token fired at the allowance, so a read that outlives it is cancelled, its wait for another connection's lock included, which otherwise ends on `busy_timeout`; the replayed write and the savepoint release after it carry no token and wait on `busy_timeout` alone, as each read of the lookup does. | `driver.ex:validate_diagnostics_budget_ms/1`, `unique_index_names.ex:resolve/4`, `fk_diagnostics.ex` | `diagnostics_budget_law_test.exs` |
+| `diagnostics-budget-is-a-repo-option` | The unique-index-name lookup and the FK-diagnostics replay spend at most `:diagnostics_budget_ms` (default 500; `0` turns both off), checked before every read; `busy_timeout` is not consulted for it. The failed statement's remaining deadline caps it: each spends the smaller of the two less a 20 ms reserve and skips inside that reserve. The replay runs the statement again only when its first run fits that, before the baseline read and once more after it. The replay's reads also carry a cancel token fired at the allowance, so a read that outlives it is cancelled, its wait for another connection's lock included, which otherwise ends on `busy_timeout`; the replayed write and the savepoint release after it carry no token and wait on `busy_timeout` alone, as each read of the lookup does. | `driver.ex:validate_diagnostics_budget_ms/1`, `unique_index_names.ex:resolve/4`, `fk_diagnostics.ex` | `diagnostics_budget_law_test.exs` |
 | `with-xqlite-fresh-checkout` | `with_xqlite/3` always starts its own checkout, so it must never be nested inside a transaction, a checkout, or itself. | `xqlite_ecto3.ex:with_xqlite/3` | unpinned |
 | `transaction-status-source` | `NIF.transaction_status/1` is the only answer to whether a transaction is open; the driver field caches it. Every decision that turns on the answer reads it live: the rollback status answer, the error path before and after its diagnoses, both savepoint-mode closes, and the way out of a `with_xqlite/3` callback. | `driver.ex:refresh_transaction_status/1`, `savepoint_to_close/1` | `driver_transaction_state_test.exs: "stale :idle cache is corrected to :transaction after raw BEGIN"` |
 | `transaction-control-keywords` | `BEGIN`, `COMMIT`, `END`, `ROLLBACK`, `SAVEPOINT`, `RELEASE`, found past whitespace, both comment forms, semicolons and a UTF-8 BOM. | `driver.ex:leading_keyword/1` | `driver_transaction_state_test.exs: "a BOM-prefixed BEGIN updates the cached flag"` |
@@ -458,7 +462,7 @@ half. Producers are relative to `lib/xqlite_ecto3/`, pins to
 | `pragma-defaults-in-two-places` | `journal_mode: :wal`, `cache_size: -64_000`, `temp_store: :memory` and `busy_timeout: 5_000` live in two lists and must agree. | `connection.ex:@default_opts`, `driver.ex:connect/1` | `driver_connect_pragmas_test.exs: "cache_size and foreign_keys keep the adapter defaults when absent"` |
 | `url-params-match-connect-validators` | The URL allowlist coerces to exactly what the connect validators accept, so a refusable value is refused at parse time. | `url.ex:@param_specs` | `url_test.exs: "rejects values past int32 max — connect would refuse them"` |
 | `exact-decimal-text-canonical` | `Types.ExactDecimal` stores a finite `Decimal` as `Decimal.to_string(:normal, max_digits: :infinity)` in a `TEXT` column (plain digits, the written scale kept, a positive exponent expanded), loads it back with `Decimal.parse`'s digit and exponent limits lifted, never binds a number, returns `:error` for a non-finite value or any other term, and compares with `Decimal.equal?/2`, so SQL ordering, ranges and equality on the column are textual. | `types/exact_decimal.ex:dump/1`, `load/1` | `types/exact_decimal_test.exs: "a 40-digit string is accepted here and refused by Ecto's :decimal"` |
-| `disconnect-verdict-before-enrichment` | On a failed statement the driver takes the disconnect verdict (`transaction_verdict/1`: `:keep`, `:rolled_back` or `:unusable`) before any enrichment read; a rolled-back transaction still enriches and disconnects, and only a connection whose status read failed is dropped unenriched with `unique_index_lookup: :not_run`. The verdict is taken once more after enrichment (`disconnect_if_rolled_back/2` runs after `wrap_execute_error/5`), because the foreign-key replay is itself a write: a first `:keep` can still end in a disconnect when the replay ended the transaction. | `driver.ex:execute_error/5`, `transaction_verdict/1` | `driver_transaction_state_test.exs: "a violation that takes the transaction down still names its index"` |
+| `disconnect-verdict-before-enrichment` | On a failed statement the driver takes the disconnect verdict (`transaction_verdict/1`: `:keep`, `:rolled_back` or `:unusable`) before any enrichment read; a rolled-back transaction still enriches and disconnects, and only a connection whose status read failed is dropped unenriched with `unique_index_lookup: :not_run`. The verdict is taken once more after enrichment (`disconnect_if_rolled_back/2` runs after `wrap_execute_error/6`), because the foreign-key replay is itself a write: a first `:keep` can still end in a disconnect when the replay ended the transaction. | `driver.ex:execute_error/6`, `transaction_verdict/1` | `driver_transaction_state_test.exs: "a violation that takes the transaction down still names its index"` |
 | `json-parameter-refusal` | A map or list parameter Jason cannot encode is refused with `UnencodableParameterError` carrying the value, its index and the reason (a `Jason.EncodeError`, a `Protocol.UndefinedError`, or the `ArgumentError` from `Decimal`'s print limit); the limit is not lifted and no bare exception escapes `encode_json/2`. | `query.ex:encode_json/2` | `query_encoding_test.exs: "a nested decimal follows the same numeric guard as a bare one"` |
 | `decimal-text-parse-lifted` | Numeric text loads into a `Decimal` through `DecimalPrecision.parse_finite/1`: `Decimal.parse` with the digit and exponent limits lifted, the whole string consumed, a finite result; anything else is `:error` (Ecto's typed load failure under a `:decimal` field, the type's own `:error` under `Types.ExactDecimal`), never a raise. | `decimal_precision.ex:parse_finite/1` | `types_roundtrip_matrix_test.exs: "numeric text under a :decimal field loads as the number written: 35 nines"` |
 | `rebuild-refusal-is-structured` | Every pre-flight refusal on the table rebuild, and the `:add`-with-a-SQL-fragment-default guard that runs whatever the rebuild flag says, raises one `XqliteEcto3.RebuildRefusedError`, never a bare `ArgumentError` or `RuntimeError`; it carries `reason` (which check refused), `table`, `construct`, `column`, `violations` (the `PRAGMA foreign_key_check` rows, only for `:foreign_key_violations`) and `details` (the extra per-reason facts), always before the first destructive statement runs. | `rebuild_refused.ex:RebuildRefusedError` | `table_rebuild_test.exs: "raises clearly when the flag is off"` |

@@ -132,8 +132,9 @@ defmodule XqliteEcto3.Error do
     diagnosis ran: `:not_run` (flag off or non-FK error), `:ok`
     (violations populated), `{:truncated, total}` (populated but
     capped — `total` violations existed, the first 24 are carried), or
-    `{:unavailable, reason}` (attempted but failed — the original
-    error is surfaced regardless).
+    `{:unavailable, reason}` (failed or not attempted, as with the reason
+    `{:too_slow_to_run_again, %{first_run_ms: ms, allowance_ms: ms}}` for
+    a slow statement — the original error is surfaced regardless).
 
     For `subtype: :constraint_unique`, `unique_index_names` carries the
     real names of the unique indexes that could have fired —

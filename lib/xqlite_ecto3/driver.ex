@@ -743,7 +743,8 @@ defmodule XqliteEcto3.Driver do
             {:disconnect, closed_connection_error(), state}
 
           {:error, reason} ->
-            execute_error(reason, sql, params, state, remaining_ms(timeout, started_at_ms))
+            run_ms = System.monotonic_time(:millisecond) - started_at_ms
+            execute_error(reason, sql, params, state, run_ms, remaining_ms(timeout, run_ms))
         end
 
       classify_dbc(result, start_md)
@@ -753,11 +754,8 @@ defmodule XqliteEcto3.Driver do
   # What is left of the statement's own timeout now that it has failed.
   # The two diagnoses below read the database back on this connection
   # and bill that work to the same caller, so they need to know.
-  defp remaining_ms(:infinity, _started_at_ms), do: :infinity
-
-  defp remaining_ms(timeout, started_at_ms) when is_integer(timeout) do
-    timeout - (System.monotonic_time(:millisecond) - started_at_ms)
-  end
+  defp remaining_ms(:infinity, _run_ms), do: :infinity
+  defp remaining_ms(timeout, run_ms) when is_integer(timeout), do: timeout - run_ms
 
   # A statement error can take the whole transaction with it: a constraint
   # declared ON CONFLICT ROLLBACK or an OR ROLLBACK statement makes SQLite
@@ -800,15 +798,15 @@ defmodule XqliteEcto3.Driver do
   # the time it ends: the FK replay runs the caller's own statement
   # again as a write, and a write SQLite answers by rolling back takes
   # the transaction with it. So the verdict is taken again afterwards.
-  defp execute_error(reason, sql, params, state, remaining_ms) do
+  defp execute_error(reason, sql, params, state, run_ms, remaining_ms) do
     case transaction_verdict(state) do
       :keep ->
         reason
-        |> wrap_execute_error(sql, params, state, remaining_ms)
+        |> wrap_execute_error(sql, params, state, run_ms, remaining_ms)
         |> disconnect_if_rolled_back(state)
 
       :rolled_back ->
-        {:disconnect, wrap_execute_error(reason, sql, params, state, remaining_ms), state}
+        {:disconnect, wrap_execute_error(reason, sql, params, state, run_ms, remaining_ms), state}
 
       :unusable ->
         wrapped =
@@ -1089,10 +1087,11 @@ defmodule XqliteEcto3.Driver do
          sql,
          params,
          %__MODULE__{rich_fk_diagnostics: true} = state,
+         run_ms,
          remaining_ms
        ) do
     reason
-    |> diagnose_fk(sql, params, state, remaining_ms)
+    |> diagnose_fk(sql, params, state, run_ms, remaining_ms)
     |> XqliteEcto3.UniqueIndexNames.resolve(
       state.conn,
       state.diagnostics_budget_ms,
@@ -1101,7 +1100,7 @@ defmodule XqliteEcto3.Driver do
     |> put_statement(sql)
   end
 
-  defp wrap_execute_error(reason, sql, _params, state, remaining_ms) do
+  defp wrap_execute_error(reason, sql, _params, state, _run_ms, remaining_ms) do
     reason
     |> XqliteEcto3.Error.wrap()
     |> XqliteEcto3.UniqueIndexNames.resolve(
@@ -1115,7 +1114,7 @@ defmodule XqliteEcto3.Driver do
   # A raw COMMIT, END, or RELEASE that fails on a deferred violation leaves
   # the transaction open with the violating rows still present: diagnose
   # in place; replaying transaction control would only reset its pragmas.
-  defp diagnose_fk(reason, sql, params, state, remaining_ms) do
+  defp diagnose_fk(reason, sql, params, state, run_ms, remaining_ms) do
     if leading_keyword(sql) in ["COMMIT", "END", "RELEASE"] do
       XqliteEcto3.FkDiagnostics.wrap_at_commit(
         reason,
@@ -1130,7 +1129,8 @@ defmodule XqliteEcto3.Driver do
         sql,
         params,
         state.diagnostics_budget_ms,
-        remaining_ms
+        remaining_ms,
+        first_run_ms: run_ms
       )
     end
   end

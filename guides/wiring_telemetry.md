@@ -62,7 +62,8 @@ Both error-path spans stay silent when their diagnosis does not run:
 neither fires when `diagnostics_budget_ms` is `0`, and neither fires
 when the failed statement's own deadline is already inside the 20 ms
 reserve each one leaves for the error path that follows it. The FK
-one never fires with `rich_fk_diagnostics: false` either. Missing
+one never fires with `rich_fk_diagnostics: false` either, nor after a
+statement that ran longer than the diagnosis may take. Missing
 spans on a repo with a short `:timeout` are that, not a lost event. The index lookup also covers both forms a UNIQUE
 violation message takes: on the form that names the index rather than
 the table and columns, `:start` carries `table: nil` and `columns: []`
