@@ -30,6 +30,10 @@ defmodule XqliteEcto3.Error do
       `:invalid_busy_timeout`, `:invalid_hook_option`, …) → `details` is
       `%{key: key, value: value}`: the configuration key as it was
       written and the value it was given.
+    * A `limits:` value SQLite would not keep as given
+      (`type: :invalid_limit_value`) → `details` is
+      `%{category: category, value: value, in_force: kept}`: the limit,
+      the value asked for and the value SQLite keeps instead.
     * An error naming one database object (`type: :no_such_table`,
       `:no_such_index`, `:table_exists`, `:index_exists`) → `details`
       is `%{name: name}`: the table or index name exactly as SQLite

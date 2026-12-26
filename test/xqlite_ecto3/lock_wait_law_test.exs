@@ -250,4 +250,20 @@ defmodule XqliteEcto3.LockWaitLawTest do
       assert {:ok, _query, _result, _state} = Driver.handle_execute(insert, [], [], state)
     end
   end
+
+  @tag :capture_log
+  test "a BEGIN or a COMMIT waiting for a lock at the deadline raises the closed connection",
+       ctx do
+    insert = fn -> LockRepo.insert!(%LockRow{v: 0}) end
+
+    # The writer stops the BEGIN; the reader of a rollback-journal file stops the COMMIT alone.
+    for {mode, holder} <- [wal: :immediate, delete: :deferred] do
+      LockRepo.put_dynamic_repo(ctx.pools[{mode, 50}])
+      hold!(ctx.controls[mode], holder)
+      raised = catch_error(LockRepo.transaction(insert, timeout: 500))
+      release!(ctx.controls[mode])
+
+      assert %DBConnection.ConnectionError{} = raised
+    end
+  end
 end

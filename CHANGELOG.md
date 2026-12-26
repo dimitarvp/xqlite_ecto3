@@ -422,6 +422,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A query that times out no longer raises `ArgumentError` now and then.**
+  When the pool closed a connection at the deadline while the query was
+  about to use the connection's statement cache, `Repo.query/3` raised
+  ETS's "the table identifier does not refer to an existing ETS table". It
+  now answers `%DBConnection.ConnectionError{reason: :error}`, as every
+  other timeout does.
+
+- **A transaction that runs out of time reports the error a query does.**
+  A `Repo.transaction/2` whose `BEGIN` or `COMMIT` still waited for another
+  connection's lock at its `:timeout` raised
+  `%XqliteEcto3.Error{type: :connection_closed}`, which said nothing of a
+  timeout. It now raises `%DBConnection.ConnectionError{reason: :error}`,
+  as a query does that ends at its deadline, so one `rescue` covers both.
+  A rollback and a savepoint call on a connection the pool has closed
+  answer the same error.
+
+- **A `:limits` value SQLite would change fails the connect.** SQLite
+  lowers a value above the maximum it is built with, and raises a `:length`
+  below 30, without an error: `limits: [trigger_depth: 5_000]` connected,
+  and the limit was 1000. The connect and `mix ecto.load` now fail with
+  `type: :invalid_limit_value`, and `details` holds the limit in
+  `:category`, your number in `:value` and the number SQLite would keep in
+  `:in_force`.
+
+
 - **`Repo.update_all` with a `values/2` join writes the rows its query
   selects.** The parameters of a values list that followed a join with a
   parameter in its `on:` took each other's numbers. The update then wrote

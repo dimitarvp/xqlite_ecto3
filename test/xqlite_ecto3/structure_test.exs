@@ -151,6 +151,9 @@ defmodule XqliteEcto3.StructureTest do
     assert {:error, {:invalid_limit_category, :expr_dept}} =
              XqliteEcto3.structure_load("priv", [limits: [expr_dept: 400]] ++ config)
 
+    assert {:error, {:invalid_limit_value, %{value: 5_000, in_force: 1_000}}} =
+             XqliteEcto3.structure_load("priv", [limits: [expr_depth: 5_000]] ++ config)
+
     assert {:ok, ^dump_path} =
              XqliteEcto3.structure_load("priv", [limits: [expr_depth: 400]] ++ config)
   end

@@ -164,7 +164,10 @@ statement failing while a transaction is believed open goes through
 Two rules sit on that error path. A NIF call inside a checked-out operation
 that answers `:connection_closed` — prepare, bind and step on the execute
 path, `stream_open`, `stream_get_columns` and `stream_fetch` on the stream
-path — disconnects, whoever closed the connection, and reports
+path, and every begin, commit, rollback and savepoint call
+(`wrap_transaction_error/1`, `wrap_commit_error/2`), a `BEGIN` or `COMMIT`
+still waiting for a lock at the pool's checkout deadline above all —
+disconnects, whoever closed the connection, and reports
 `%DBConnection.ConnectionError{message: "connection closed during the operation"}`:
 that struct is DBConnection's own shape for a dead connection, and
 `%XqliteEcto3.Error{type: :connection_closed}` never leaves a checked-out
@@ -222,7 +225,9 @@ by the time they arrive.
 `Driver.connect/1` validates every pragma-bound value first — SQLite's pragma
 parser silently picks a default for an unrecognized value, so this layer is the
 only one that says no — and has xqlite judge `:limits` on an in-memory
-connection (`validate_limits/1`), so a refusal is xqlite's own reason. Then it
+connection (`validate_limits/1`), so a refusal is xqlite's own reason; a value
+that connection does not keep as given is refused there too, as
+`:invalid_limit_value` with the value SQLite keeps in `in_force`. Then it
 opens the database, sets the limits (`put_limits/2`, first, because SQLite reads
 the schema under them) and applies pragmas in a fixed
 order: `trusted_schema` (SQLite reads the schema under it too), `auto_vacuum`

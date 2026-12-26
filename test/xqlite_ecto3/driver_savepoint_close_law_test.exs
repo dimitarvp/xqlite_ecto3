@@ -86,11 +86,10 @@ defmodule XqliteEcto3.DriverSavepointCloseLawTest do
     built = build(state, :savepoints_intact, 1)
     :ok = NIF.close(built.conn)
 
-    assert {:disconnect, %XqliteEcto3.Error{type: :connection_closed}, _state} =
-             Driver.handle_rollback([mode: :savepoint], built)
-
-    assert {:disconnect, %XqliteEcto3.Error{type: :connection_closed}, _state} =
-             Driver.handle_commit([mode: :savepoint], built)
+    for call <- [&Driver.handle_rollback/2, &Driver.handle_commit/2, &Driver.handle_begin/2] do
+      assert {:disconnect, %DBConnection.ConnectionError{}, _state} =
+               call.([mode: :savepoint], built)
+    end
   end
 
   # --- helpers ----------------------------------------------------------------

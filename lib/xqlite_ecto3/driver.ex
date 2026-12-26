@@ -247,7 +247,9 @@ defmodule XqliteEcto3.Driver do
   # NIF.open takes no options, so xqlite judges them on a connection closed unused.
   def validate_limits(limits) do
     with {:ok, conn} <- Xqlite.open_in_memory(limits: limits),
+         judged = put_limits(conn, limits),
          :ok <- NIF.close(conn),
+         :ok <- judged,
          do: {:ok, limits}
   end
 
@@ -340,7 +342,13 @@ defmodule XqliteEcto3.Driver do
   def put_limits(_conn, []), do: :ok
 
   def put_limits(conn, [{category, value} | rest]) do
-    with {:ok, _in_force} <- Xqlite.put_limit(conn, category, value), do: put_limits(conn, rest)
+    asked = %{category: category, value: value}
+
+    case Xqlite.put_limit(conn, category, value) do
+      {:ok, ^value} -> put_limits(conn, rest)
+      {:ok, kept} -> {:error, {:invalid_limit_value, Map.put(asked, :in_force, kept)}}
+      {:error, _reason} = error -> error
+    end
   end
 
   # Write-requiring pragmas are skipped on read-only connections: setting
@@ -467,7 +475,7 @@ defmodule XqliteEcto3.Driver do
                 {:ok, nil, %{state | savepoint: state.savepoint + 1}}
 
               {:error, reason} ->
-                {:disconnect, XqliteEcto3.Error.wrap(reason), state}
+                {:disconnect, wrap_transaction_error(reason), state}
             end
 
           {:savepoint, status} ->
@@ -509,7 +517,7 @@ defmodule XqliteEcto3.Driver do
                     {:error, XqliteEcto3.Error.wrap(reason), state}
 
                   {:error, reason} ->
-                    {:disconnect, XqliteEcto3.Error.wrap(reason), state}
+                    {:disconnect, wrap_transaction_error(reason), state}
                 end
 
               :invalid ->
@@ -572,6 +580,8 @@ defmodule XqliteEcto3.Driver do
     end
   end
 
+  defp wrap_commit_error(:connection_closed, _state), do: closed_connection_error()
+
   # A COMMIT (or outermost-savepoint RELEASE) that fails on a deferred
   # FK violation leaves the transaction open with the violating rows
   # still present — diagnose by reading them directly, no replay.
@@ -608,7 +618,7 @@ defmodule XqliteEcto3.Driver do
          :ok <- Xqlite.retry_busy(state.conn, fn -> NIF.release_savepoint(state.conn, name) end) do
       {:ok, nil, released_savepoint_state(state)}
     else
-      {:error, reason} -> {:disconnect, XqliteEcto3.Error.wrap(reason), state}
+      {:error, reason} -> {:disconnect, wrap_transaction_error(reason), state}
     end
   end
 
@@ -680,7 +690,7 @@ defmodule XqliteEcto3.Driver do
         {:ok, nil, %{state | transaction_status: :idle, savepoint: 0}}
 
       {:error, reason} ->
-        {:disconnect, XqliteEcto3.Error.wrap(reason), state}
+        {:disconnect, wrap_transaction_error(reason), state}
     end
   end
 
@@ -818,6 +828,9 @@ defmodule XqliteEcto3.Driver do
     %DBConnection.ConnectionError{message: "connection closed during the operation"}
   end
 
+  defp wrap_transaction_error(:connection_closed), do: closed_connection_error()
+  defp wrap_transaction_error(reason), do: XqliteEcto3.Error.wrap(reason)
+
   # BEGIN/COMMIT/ROLLBACK/SAVEPOINT/RELEASE run as ordinary SQL (Repo.query,
   # Ecto.Adapters.SQL.query) never reach handle_begin & friends, so without
   # this the cached flag the guard above reads would stay stale for the whole
@@ -920,20 +933,32 @@ defmodule XqliteEcto3.Driver do
   end
 
   defp run_statement(state, sql, params, timeout) do
-    case :ets.info(state.stmt_cache, :size) do
-      :undefined ->
+    case cache_table_answer(state, :info, [:size]) do
+      :table_gone ->
         execute_with_cancel(state, sql, params, timeout)
 
-      cached_count ->
+      {:ok, cached_count} ->
         with {:ok, stmt} <- checkout_stmt(state, sql, cached_count) do
           run_cached_stmt(state, stmt, params, timeout)
         end
     end
   end
 
+  # ETS raises ArgumentError for a table that disconnect/2 deleted or that ended with its
+  # owner, and :ets.info/2 answers :undefined; no caller passes anything else ETS refuses.
+  defp cache_table_answer(state, function, args) do
+    answer = apply(:ets, function, [state.stmt_cache | args])
+    if answer == :undefined, do: :table_gone, else: {:ok, answer}
+  rescue
+    ArgumentError -> :table_gone
+  end
+
   defp checkout_stmt(state, sql, cached_count) do
-    case :ets.lookup(state.stmt_cache, sql) do
-      [{^sql, stmt, _last_use}] ->
+    case cache_table_answer(state, :lookup, [sql]) do
+      :table_gone ->
+        prepare_and_cache(state, sql)
+
+      {:ok, [{^sql, stmt, _last_use}]} ->
         emit(
           [:xqlite_ecto3, :statement_cache, :hit],
           %{monotonic_time: System.monotonic_time(:nanosecond), cached_count: cached_count},
@@ -943,7 +968,7 @@ defmodule XqliteEcto3.Driver do
         touch_stmt(state, sql)
         {:ok, stmt}
 
-      [] ->
+      {:ok, []} ->
         emit(
           [:xqlite_ecto3, :statement_cache, :miss],
           %{monotonic_time: System.monotonic_time(:nanosecond), cached_count: cached_count},
@@ -964,20 +989,20 @@ defmodule XqliteEcto3.Driver do
   end
 
   defp touch_stmt(state, sql) do
-    :ets.update_element(state.stmt_cache, sql, {3, System.unique_integer([:monotonic])})
+    cache_table_answer(state, :update_element, [sql, {3, System.unique_integer([:monotonic])}])
   end
 
   defp insert_stmt(state, sql, stmt) do
-    :ets.insert(state.stmt_cache, {sql, stmt, System.unique_integer([:monotonic])})
+    cache_table_answer(state, :insert, [{sql, stmt, System.unique_integer([:monotonic])}])
     evict_over_capacity(state)
   end
 
   defp evict_over_capacity(state) do
-    cached_count = :ets.info(state.stmt_cache, :size)
-
-    if cached_count > state.stmt_cache_size do
-      [{sql, stmt, _last_use} | _] = state.stmt_cache |> :ets.tab2list() |> List.keysort(2)
-      :ets.delete(state.stmt_cache, sql)
+    with {:ok, cached_count} when cached_count > state.stmt_cache_size <-
+           cache_table_answer(state, :info, [:size]),
+         {:ok, rows} <- cache_table_answer(state, :tab2list, []) do
+      [{sql, stmt, _last_use} | _] = List.keysort(rows, 2)
+      cache_table_answer(state, :delete, [sql])
       _ = NIF.stmt_finalize(stmt)
 
       emit(
@@ -1051,9 +1076,7 @@ defmodule XqliteEcto3.Driver do
         NIF.stmt_clear_bindings(stmt)
 
       {:error, _} ->
-        if :ets.info(state.stmt_cache, :id) != :undefined,
-          do: :ets.match_delete(state.stmt_cache, {:_, stmt, :_})
-
+        cache_table_answer(state, :match_delete, [{:_, stmt, :_}])
         NIF.stmt_finalize(stmt)
     end
   end

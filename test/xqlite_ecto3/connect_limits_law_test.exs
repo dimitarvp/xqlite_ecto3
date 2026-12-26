@@ -17,6 +17,9 @@ defmodule XqliteEcto3.ConnectLimitsLawTest do
   @modes [:readwrite, :readonly]
   @defaults [expr_depth: 200, compound_select: 120, trigger_depth: 100, like_pattern_length: 2000]
   @raised [expr_depth: 400, compound_select: 200, trigger_depth: 200, like_pattern_length: 3000]
+  @names ~w(length sql_length column expr_depth compound_select vdbe_op function_arg attached
+            like_pattern_length variable_number trigger_depth worker_threads parser_depth schema
+            trigger_steps ctes)a
 
   setup %{tmp_dir: dir}, do: %{path: Path.join(dir, "limits.db")}
 
@@ -35,6 +38,34 @@ defmodule XqliteEcto3.ConnectLimitsLawTest do
     check all({limits, type, details} <- refused_limits(), max_runs: 2000) do
       assert {:error, %XqliteEcto3.Error{type: ^type, details: ^details}} =
                Driver.connect(database: ":memory:", limits: limits)
+    end
+  end
+
+  property "a limit connects up to SQLite's own maximum and is refused above it" do
+    maximums = Enum.map(@names, &{&1, in_force_after(&1, 2 ** 31 - 1)})
+
+    check all({name, maximum, value} <- around_a_maximum(maximums), max_runs: 2000) do
+      connect = Driver.connect(database: ":memory:", limits: [{name, value}])
+
+      if value > maximum do
+        refused = %{category: name, value: value, in_force: maximum}
+
+        assert {:error, %XqliteEcto3.Error{type: :invalid_limit_value, details: ^refused}} =
+                 connect
+      else
+        assert {:ok, state} = connect
+        assert {:ok, ^value} = Xqlite.get_limit(state.conn, name)
+        assert :ok = Driver.disconnect(:read_back, state)
+      end
+    end
+  end
+
+  test "a limit SQLite would lower or raise is refused with the value it keeps" do
+    for {name, value, in_force} <- [{:trigger_depth, 5_000, 1_000}, {:length, 1, 30}] do
+      assert {:error, %XqliteEcto3.Error{type: :invalid_limit_value, details: details}} =
+               Driver.connect(database: ":memory:", limits: [{name, value}])
+
+      assert details == %{category: name, value: value, in_force: in_force}
     end
   end
 
@@ -113,6 +144,27 @@ defmodule XqliteEcto3.ConnectLimitsLawTest do
         ) do
       refused
     end
+  end
+
+  # From half of a maximum up: a connect runs SQL, which a far lower limit refuses.
+  defp around_a_maximum(maximums) do
+    gen all(
+          {name, maximum} <- StreamData.member_of(maximums),
+          value <-
+            StreamData.one_of([
+              StreamData.member_of([maximum, maximum + 1]),
+              StreamData.integer(div(maximum, 2)..(2 * maximum))
+            ])
+        ) do
+      {name, maximum, value}
+    end
+  end
+
+  defp in_force_after(name, value) do
+    {:ok, conn} = Xqlite.open_in_memory()
+    {:ok, in_force} = Xqlite.put_limit(conn, name, value)
+    :ok = XqliteNIF.close(conn)
+    in_force
   end
 
   defp in_force(conn) do

@@ -111,13 +111,13 @@ defmodule XqliteEcto3.DriverRollbackStatusLawTest do
 
   # A status the connection cannot answer is not the refusal above: the
   # rollback is issued, and the statement that fails on the dead
-  # connection is a disconnect carrying what SQLite said, not a status.
+  # connection is a disconnect carrying DBConnection's error for one.
   test "a rollback the connection can no longer answer disconnects", %{state: state} do
     idle = reset_to_autocommit(state)
     {:ok, nil, open} = Driver.handle_begin([], idle)
     :ok = NIF.close(open.conn)
 
-    assert {:disconnect, %XqliteEcto3.Error{type: :connection_closed}, _state} =
+    assert {:disconnect, %DBConnection.ConnectionError{}, _state} =
              Driver.handle_rollback([], open)
   end
 
