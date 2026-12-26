@@ -667,20 +667,13 @@ defmodule XqliteEcto3.Connection do
   # SQLite's parser gets confused by INSERT ... SELECT ... FROM t ON CONFLICT:
   # without a terminating WHERE / ORDER BY / LIMIT on the SELECT, the
   # "ON" after FROM reads as the start of a JOIN ON clause, and the
-  # parser fails at the subsequent "DO". Parenthesizing the SELECT is
-  # NOT accepted in this position either. Empirically-verified workaround:
-  # if the SELECT has no trailing WHERE / ORDER BY / LIMIT of its own,
-  # inject a trivially-true WHERE. Queries that already carry one of
-  # those clauses are left alone.
+  # parser fails at the subsequent "DO".
   defp rows_sql(%Ecto.Query{} = query, _counter, on_conflict) do
-    query =
-      if upsert?(on_conflict) and needs_upsert_disambiguator?(query) do
-        inject_trivial_where(query)
-      else
-        query
-      end
-
-    [all(query)]
+    if upsert?(on_conflict) and needs_upsert_disambiguator?(query) do
+      ["SELECT * FROM (", all(query), ") WHERE 1"]
+    else
+      [all(query)]
+    end
   end
 
   defp rows_sql(rows, counter, _on_conflict), do: insert_all(rows, counter)
@@ -688,15 +681,8 @@ defmodule XqliteEcto3.Connection do
   defp upsert?({:raise, _, _}), do: false
   defp upsert?(_), do: true
 
-  defp needs_upsert_disambiguator?(%Ecto.Query{wheres: w, order_bys: o, limit: l}) do
-    Enum.empty?(w) and Enum.empty?(o) and is_nil(l)
-  end
-
-  defp inject_trivial_where(%Ecto.Query{} = query) do
-    %{
-      query
-      | wheres: [%Ecto.Query.BooleanExpr{expr: true, op: :and, params: [], file: nil, line: nil}]
-    }
+  defp needs_upsert_disambiguator?(%Ecto.Query{wheres: w, order_bys: o, limit: l} = query) do
+    (Enum.empty?(w) or query.combinations != []) and Enum.empty?(o) and is_nil(l)
   end
 
   @impl true
@@ -1249,6 +1235,12 @@ defmodule XqliteEcto3.Connection do
 
   defp cte(%{with_ctes: _}, _), do: []
 
+  defp cte_expr({_name, %{operation: operation}, _cte}, _sources, query) when operation != :all do
+    raise Ecto.QueryError,
+      query: query,
+      message: "SQLite does not support data-modifying CTEs (operation: #{inspect(operation)})"
+  end
+
   defp cte_expr({name, _opts, cte}, sources, query) do
     cte_expr({name, cte}, sources, query)
   end
@@ -1611,7 +1603,7 @@ defmodule XqliteEcto3.Connection do
   end
 
   defp expr({{:., _, [{:&, _, [0]}, field]}, _, []}, _sources, %{returning: true})
-       when is_atom(field) do
+       when is_atom(field) or is_binary(field) do
     quote_name(field)
   end
 
@@ -1625,13 +1617,14 @@ defmodule XqliteEcto3.Connection do
   end
 
   defp expr({{:., _, [{:parent_as, _, [as]}, field]}, _, []}, _sources, query)
-       when is_atom(field) do
+       when is_atom(field) or is_binary(field) do
     {ix, sources} = get_parent_sources_ix(query, as)
     {_, name, _} = elem(sources, ix)
     [name, ?. | quote_name(field)]
   end
 
-  defp expr({{:., _, [{:&, _, [idx]}, field]}, _, []}, sources, _query) when is_atom(field) do
+  defp expr({{:., _, [{:&, _, [idx]}, field]}, _, []}, sources, _query)
+       when is_atom(field) or is_binary(field) do
     {_, name, _} = elem(sources, idx)
     [name, ?. | quote_name(field)]
   end
@@ -1702,6 +1695,14 @@ defmodule XqliteEcto3.Connection do
     [?(, all(query, subquery_as_prefix(sources)), ?)]
   end
 
+  defp expr({:fragment, [{:column_names, columns} | _], _parts}, _sources, query) do
+    raise Ecto.QueryError,
+      query: query,
+      message:
+        "SQLite cannot rename a fragment's columns, so `columns: #{inspect(columns)}` " <>
+          "is not supported. Please name the columns inside the fragment"
+  end
+
   defp expr({:fragment, _, [kw]}, _sources, query) when is_list(kw) or tuple_size(kw) == 3 do
     raise Ecto.QueryError,
       query: query,
@@ -1712,8 +1713,8 @@ defmodule XqliteEcto3.Connection do
     fragment_expr(parts, sources, query)
   end
 
-  defp expr({{:fragment, _, parts}, schema}, sources, query) when is_atom(schema) do
-    fragment_expr(parts, sources, query)
+  defp expr({{:fragment, _, _} = fragment, schema}, sources, query) when is_atom(schema) do
+    expr(fragment, sources, query)
   end
 
   defp expr({:values, _, [types, idx, num_rows]}, _, _query) do
@@ -1741,7 +1742,7 @@ defmodule XqliteEcto3.Connection do
       ",",
       expr(datetime, sources, query),
       ",",
-      interval(count, interval, sources),
+      interval(count, interval, sources, query),
       ") AS TEXT)"
     ]
   end
@@ -1753,7 +1754,7 @@ defmodule XqliteEcto3.Connection do
       ",",
       expr(date, sources, query),
       ",",
-      interval(count, interval, sources),
+      interval(count, interval, sources, query),
       ") AS TEXT)"
     ]
   end
@@ -1987,20 +1988,20 @@ defmodule XqliteEcto3.Connection do
   # raise. For tests comparing against microsecond-exact values the rounding
   # is visible; non-arithmetic round-trips via TEXT storage keep full
   # precision.
-  defp interval(count, "microsecond", sources) do
-    "(#{maybe_paren(count, sources, nil)} / 1000000.0) || ' seconds'"
+  defp interval(count, "microsecond", sources, query) do
+    "(#{maybe_paren(count, sources, query)} / 1000000.0) || ' seconds'"
   end
 
-  defp interval(count, "millisecond", sources) do
-    "(#{maybe_paren(count, sources, nil)} / 1000.0) || ' seconds'"
+  defp interval(count, "millisecond", sources, query) do
+    "(#{maybe_paren(count, sources, query)} / 1000.0) || ' seconds'"
   end
 
-  defp interval(count, "week", sources) do
-    "(#{maybe_paren(count, sources, nil)} * 7) || ' days'"
+  defp interval(count, "week", sources, query) do
+    "(#{maybe_paren(count, sources, query)} * 7) || ' days'"
   end
 
-  defp interval(count, interval, sources) do
-    "#{maybe_paren(count, sources, nil)} || ' #{interval}'"
+  defp interval(count, interval, sources, query) do
+    "#{maybe_paren(count, sources, query)} || ' #{interval}'"
   end
 
   defp maybe_paren({op, _, [_, _]} = expression, sources, query) when op in @binary_ops do

@@ -15,6 +15,7 @@ defmodule XqliteEcto3.OperandGroupingLawTest do
   @columns [:a, :b, :x, :y, :z]
   @lists [:literal, :parameter, :subquery, :json]
   @units ~w(year month week day hour minute second millisecond microsecond)
+  @start ~N[2026-01-01 00:00:00]
   @fragments ["? * 2", "10 - ?", "- ?", "? || 'x'", "NOT ?", "? IS NULL"]
   @operators [
     ==: "=",
@@ -87,6 +88,28 @@ defmodule XqliteEcto3.OperandGroupingLawTest do
         count = Enum.at(answers(grouped(tree)), id - 1)
 
         assert selected(row, later(expression(tree), unit)) == selected(row, later(count, unit))
+      end
+    end
+
+    test "date_add takes its count from a parent query" do
+      moved = dynamic(date_add(^~D[2026-01-01], parent_as(:t).b, "week") > ^~D[2026-01-20])
+      late = first_row() |> where(^moved) |> select(1)
+
+      assert [3, 4] ==
+               TestRepo.all(from(t in "operands", as: :t, where: exists(late), select: t.id))
+    end
+
+    property "a parent query's column counts as it does in its own query" do
+      check all(column <- member_of(@columns), unit <- member_of(@units), max_runs: @law_runs) do
+        own = dynamic([t], datetime_add(t.d, field(t, ^column), ^unit) > ^@start)
+
+        parent =
+          dynamic(datetime_add(parent_as(:t).d, field(parent_as(:t), ^column), ^unit) > ^@start)
+
+        late = first_row() |> where(^parent) |> select(1)
+
+        assert TestRepo.all(from(t in "operands", as: :t, where: exists(late), select: t.id)) ==
+                 TestRepo.all(from(t in "operands", where: ^own, select: t.id))
       end
     end
   end

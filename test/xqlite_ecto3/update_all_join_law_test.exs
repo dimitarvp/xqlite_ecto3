@@ -115,6 +115,23 @@ defmodule XqliteEcto3.UpdateAllJoinLawTest do
     assert markers() == Map.new(1..12, &{&1, nil})
   end
 
+  test "a select: takes an interval's count from the written row, never from a joined one" do
+    query = Row |> where(id: 2) |> then(&join_partner({:inner, :ref}, &1))
+    own = select(query, [r], date_add(^~D[2026-01-01], r.flag, "day"))
+    joined = select(query, [r, p], date_add(^~D[2026-01-01], p.flag, "day"))
+
+    assert_raise Ecto.QueryError, fn -> write(:update_all, joined) end
+    assert_raise Ecto.QueryError, fn -> write(:delete_all, joined) end
+    assert write(:update_all, own) == {1, [~D[2026-01-02]]}
+  end
+
+  test "a select: takes the written table's column by a string name" do
+    query = Row |> where(id: 2) |> select([r], {field(r, ^"row_id"), field(r, ^"marker")})
+
+    assert write(:update_all, query) == {1, [{2, 9}]}
+    assert write(:delete_all, query) == {1, [{2, 9}]}
+  end
+
   test "delete_all with a join names the primary key by its column" do
     {sql, []} = TestRepo.to_sql(:delete_all, joined_query([{:inner, :ref}], []))
 

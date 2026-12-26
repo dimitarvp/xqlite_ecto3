@@ -422,6 +422,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Breaking: `with_cte/3` with `operation: :update_all` or
+  `operation: :delete_all` raises `Ecto.QueryError`.** SQLite has no CTE
+  that writes. The adapter ran the CTE's query as a plain select: its rows
+  came back, nothing was updated or deleted, and no error said so. Run the
+  write as an `update_all` or a `delete_all` of its own, with `select:`
+  for the rows it wrote.
+
+- **Breaking: a fragment with the option `columns:` raises
+  `Ecto.QueryError`.** SQLite cannot rename the columns of a source, and
+  the adapter dropped the option. A name the source did not have failed
+  with "no such column"; names it had in another order answered the wrong
+  columns without an error. Name the columns inside the fragment instead:
+  `fragment("SELECT value AS x FROM json_each(?)", ^json)`.
+
+- **`datetime_add/3`, `date_add/3`, `ago/2` and `from_now/2` take their
+  count from a parent query's column.** `parent_as(:plan).days` as the
+  count raised `BadMapError` from inside the adapter. A column as the
+  count in the `select:` of an `update_all` or a `delete_all` works too,
+  where it failed with "no such column"; a column of a joined source
+  raises `Ecto.QueryError` there, as in the rest of such a `select:`.
+
+- **`field/2` takes the column's name as a string.**
+  `field(p, ^"title")` raised `Ecto.QueryError`.
+
+- **`Repo.insert_all` with `on_conflict:` works when its source query ends
+  in a `union`, `union_all`, `except` or `intersect`.** It failed with a
+  syntax error near "DO".
+
+- **The README says when a division drops the fraction.** `/` between two
+  whole values of `:float` or `:decimal` columns answers a whole number in
+  SQLite: 5.0 / 2 is 2. "Known limitations" has the expressions and the
+  cast that divides as PostgreSQL does.
+
 - **A query that times out no longer raises `ArgumentError` now and then.**
   When the pool closed a connection at the deadline while the query was
   about to use the connection's statement cache, `Repo.query/3` raised

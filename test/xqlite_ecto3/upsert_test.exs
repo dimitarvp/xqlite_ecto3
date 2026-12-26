@@ -1,5 +1,6 @@
 defmodule XqliteEcto3.UpsertTest do
   use XqliteEcto3.AdapterCase, async: true
+  use ExUnitProperties
 
   defmodule UU do
     use XqliteEcto3.TestSchemas.StandardUser, table: "upsert_users"
@@ -120,4 +121,62 @@ defmodule XqliteEcto3.UpsertTest do
 
     assert Repo.get_by(UU, email: "g@b.com").age == 31
   end
+
+  @replace_age [on_conflict: {:replace, [:age]}, conflict_target: [:email]]
+
+  test "insert_all from a union_all source with on_conflict upserts" do
+    seed_ages(["h@b.com"])
+    source = union_all(aged("", false), ^aged("new-", false))
+
+    assert {2, nil} = Repo.insert_all("ages", source, @replace_age)
+    assert stored_ages() == %{"h@b.com" => 31, "new-h@b.com" => 31}
+  end
+
+  property "insert_all with on_conflict writes the rows its combined source selects" do
+    seed_ages(["i@b.com", "j@b.com"])
+
+    check all(
+            kinds <- list_of(member_of([:union, :union_all, :except, :intersect]), length: 1..3),
+            filtered <- list_of(boolean(), length: 4),
+            ordered <- boolean(),
+            max_runs: 2000
+          ) do
+      source = combined(kinds, filtered, ordered)
+      selected = Map.new(Repo.all(source), &{&1.email, &1.age})
+      expected = Map.merge(stored_ages(), selected)
+
+      {:error, written} =
+        Repo.transaction(fn ->
+          Repo.insert_all("ages", source, @replace_age)
+          Repo.rollback(stored_ages())
+        end)
+
+      assert written == expected
+    end
+  end
+
+  defp combined(kinds, [first | rest], ordered) do
+    source =
+      [kinds, rest, ["", "new-", ""]]
+      |> Enum.zip()
+      |> Enum.reduce(aged("", first), fn {kind, filtered, prefix}, query ->
+        %{query | combinations: query.combinations ++ [{kind, aged(prefix, filtered)}]}
+      end)
+
+    if ordered, do: order_by(source, fragment("2")), else: source
+  end
+
+  defp aged(prefix, filtered) do
+    query =
+      from(a in "ages", select: %{email: fragment("? || ?", ^prefix, a.email), age: a.age + 1})
+
+    if filtered, do: where(query, [a], a.email != "j@b.com"), else: query
+  end
+
+  defp seed_ages(emails) do
+    Repo.query!("CREATE TABLE ages (email TEXT UNIQUE, age INTEGER)")
+    Repo.insert_all("ages", for(email <- emails, do: %{email: email, age: 30}))
+  end
+
+  defp stored_ages, do: Map.new(Repo.all(from(a in "ages", select: {a.email, a.age})))
 end

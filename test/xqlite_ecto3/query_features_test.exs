@@ -1,5 +1,6 @@
 defmodule XqliteEcto3.QueryFeaturesTest do
   use XqliteEcto3.AdapterCase, async: true
+  use ExUnitProperties
 
   defmodule QU do
     use Ecto.Schema
@@ -249,6 +250,33 @@ defmodule XqliteEcto3.QueryFeaturesTest do
     refute "Bob" in users
   end
 
+  test "a fragment source that names its columns in another order raises" do
+    query = from(f in fragment("SELECT 1 AS a, 2 AS b", columns: [:b, :a]), select: f.a)
+
+    assert_raise Ecto.QueryError, fn -> Repo.all(query) end
+  end
+
+  property "a fragment source with a columns: list raises, wherever it stands" do
+    check all(
+            names <- shuffle([:id, :name, :age]),
+            count <- integer(1..3),
+            place <- member_of([:from, :schema, :join, :cte]),
+            max_runs: 2000
+          ) do
+      query = names |> Enum.take(count) |> renaming(place)
+      assert_raise Ecto.QueryError, fn -> Repo.all(query) end
+    end
+  end
+
+  test "field/2 takes the column's name as a string", %{alice: alice, bob: bob} do
+    named = from(u in QU, where: field(u, ^"name") == "Bob", select: field(u, ^"name"))
+    assert Repo.all(named) == ["Bob"]
+
+    posts = from(p in QP, where: p.user_id == field(parent_as(:u), ^"id"), select: 1)
+    authors = from(u in QU, as: :u, where: exists(posts), order_by: u.id, select: u.id)
+    assert Repo.all(authors) == [alice.id, bob.id]
+  end
+
   # ---------------------------------------------------------------------------
   # exists?
   # ---------------------------------------------------------------------------
@@ -441,6 +469,11 @@ defmodule XqliteEcto3.QueryFeaturesTest do
       assert Decimal.equal?(stored, big)
     end
   end
+
+  defp renaming(names, :cte), do: with_cte(QU, "c", as: fragment("SELECT 1", columns: ^names))
+  defp renaming(names, :from), do: from(fragment("SELECT 1", columns: ^names), select: 1)
+  defp renaming(names, :join), do: join(QU, :cross, [], fragment("SELECT 1", columns: ^names))
+  defp renaming(names, :schema), do: from({fragment("SELECT 1", columns: ^names), QU}, select: 1)
 
   # Ecto's own builders always pin a decimal into the parameter list, so the
   # struct only reaches expression position in a query assembled by hand.

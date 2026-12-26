@@ -386,7 +386,9 @@ connection's raw handle. Not unique to XqliteEcto3, but worth knowing:
   locked"; the README's "Testing" section shows the settings for longer
   waits.
 - `Repo.stream/2` via the cursor protocol.
-- All the preload / query / subquery / CTE / window function surface.
+- All the preload / query / subquery / CTE / window function surface,
+  except that a CTE with `operation: :update_all` or `:delete_all` and a
+  fragment with `columns:` raise `Ecto.QueryError`: SQLite has neither.
 - Parameter binding, RETURNING, upsert via `on_conflict`.
 
 ## Sanity-check table

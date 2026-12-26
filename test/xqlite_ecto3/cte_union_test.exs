@@ -1,5 +1,6 @@
 defmodule XqliteEcto3.CteUnionTest do
   use XqliteEcto3.AdapterCase, async: true
+  use ExUnitProperties
 
   defmodule CU do
     use XqliteEcto3.TestSchemas.StandardUser, table: "cte_users"
@@ -94,4 +95,29 @@ defmodule XqliteEcto3.CteUnionTest do
     results = Repo.all(query)
     assert results == ["Alice", "Bob"]
   end
+
+  test "a CTE that deletes raises" do
+    gone = from(u in CU, where: u.age < 30, select: %{name: u.name})
+    query = "gone" |> with_cte("gone", as: ^gone, operation: :delete_all) |> select([g], g.name)
+
+    assert_raise Ecto.QueryError, fn -> Repo.all(query) end
+  end
+
+  property "a CTE of any operation other than :all raises, whichever query carries it" do
+    check all(
+            operation <- member_of([:delete_all, :update_all]),
+            carrier <- member_of([:all, :subquery, :update_all, :delete_all]),
+            max_runs: 2000
+          ) do
+      changes = if operation == :update_all, do: [set: [age: 1]], else: []
+      written = from(u in CU, update: ^changes, select: %{name: u.name})
+      query = with_cte(CU, "written", as: ^written, operation: operation)
+
+      assert_raise Ecto.QueryError, fn -> run_carrier(query, carrier) end
+    end
+  end
+
+  defp run_carrier(query, :subquery), do: Repo.all(from(s in subquery(query), select: s.id))
+  defp run_carrier(query, :update_all), do: Repo.update_all(query, set: [age: 1])
+  defp run_carrier(query, operation), do: apply(Repo, operation, [query])
 end
