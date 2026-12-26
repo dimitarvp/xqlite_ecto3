@@ -1259,11 +1259,27 @@ defmodule XqliteEcto3.Connection do
   end
 
   defp cte_expr({name, cte}, sources, query) do
+    if match?(%Ecto.Query{}, cte) and read_in_subquery?(cte, name, false) do
+      raise Ecto.QueryError,
+        query: cte,
+        message:
+          "SQLite cannot read the CTE #{inspect(name)} from an operand of its own combination " <>
+            "that carries a limit, offset, order_by, distinct on columns, a CTE of its own " <>
+            "or a combination with another operator"
+    end
+
     [
       quote_name(name),
       " AS ",
       cte_query(cte, sources, query)
     ]
+  end
+
+  defp read_in_subquery?(%{sources: sources, combinations: combinations}, name, in_subquery?) do
+    (in_subquery? and Enum.any?(Tuple.to_list(sources), &match?({^name, _, nil}, &1))) or
+      Enum.any?(combinations, fn {_operator, operand} = combination ->
+        read_in_subquery?(operand, name, in_subquery? or not plain_operand?(combination))
+      end)
   end
 
   defp cte_query(%Ecto.Query{} = query, sources, parent_query) do
@@ -1524,8 +1540,21 @@ defmodule XqliteEcto3.Connection do
     [" OFFSET " | expr(expression, sources, query)]
   end
 
+  # SQLite gives a trailing ORDER BY or LIMIT to the whole compound and takes no parentheses.
   defp combinations(%{combinations: combinations}, as_prefix) do
-    Enum.map(combinations, &combination(&1, as_prefix))
+    Enum.map(combinations, fn combination ->
+      [keyword, sql] = combination(combination, as_prefix)
+      [keyword, if(plain_operand?(combination), do: sql, else: ["SELECT * FROM (", sql, ?)])]
+    end)
+  end
+
+  defp plain_operand?({operator, operand}) do
+    match?(%{order_bys: [], limit: nil, offset: nil}, operand) and
+      not match?(%{with_ctes: %{queries: [_ | _]}}, operand) and
+      not match?(%{distinct: %{expr: [_ | _]}}, operand) and
+      Enum.all?(operand.combinations, fn {nested, _operand} ->
+        nested == operator and operator != :except
+      end)
   end
 
   defp combination({:union, query}, as_prefix), do: [" UNION ", all(query, as_prefix)]

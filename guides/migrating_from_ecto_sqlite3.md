@@ -389,6 +389,11 @@ connection's raw handle. Not unique to XqliteEcto3, but worth knowing:
 - All the preload / query / subquery / CTE / window function surface,
   except that a CTE with `operation: :update_all` or `:delete_all` and a
   fragment with `columns:` raise `Ecto.QueryError`: SQLite has neither.
+  In `union(a, ^b)`, and with `union_all`, `except` and `intersect`, a
+  `limit`, `offset` or `order_by` of `b` applies to `b` alone, and a `b`
+  that is itself a combination is evaluated first. A recursive CTE that
+  reads itself from a `b` with one of these clauses, or with another
+  operator inside, raises `Ecto.QueryError`.
 - Parameter binding, RETURNING, upsert via `on_conflict`.
 
 ## Sanity-check table

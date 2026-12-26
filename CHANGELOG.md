@@ -426,6 +426,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Breaking: in `union(a, ^b)`, a `limit`, `offset` or `order_by` of `b`
+  applies to `b` alone.** The same holds for `union_all`, `except` and
+  `intersect`. SQLite gives a trailing `LIMIT` to the whole combined
+  query, so `union_all(a, ^from(p in Post, limit: 1))` answered one row in
+  all and no error said so. To limit the whole, put the `limit` on `a`, as
+  Ecto documents it.
+
+- **Breaking: in `union(a, ^b)`, a `b` that is itself a combination is
+  evaluated first.** The adapter dropped the grouping:
+  `union_all(a, ^except(b, ^c))` answered the rows of `a` and `b` together
+  without those of `c`.
+
+- **Breaking: a recursive CTE that reads itself from a combined query with
+  a `limit`, `offset` or `order_by` of its own, or with another operator
+  inside, raises `Ecto.QueryError`.** SQLite cannot read a CTE from inside
+  a subquery of its own definition. The clause used to apply to the whole
+  CTE; put it on the CTE's first query to keep that.
+
+- **A query you combine can have a CTE of its own, or `distinct:` on
+  columns.** Both failed with an error from SQLite: a syntax error near
+  "WITH", and "ORDER BY term does not match any column in the result set".
+
+- **The README says how a chain of `union` and `intersect` is evaluated.**
+  SQLite goes left to right, PostgreSQL binds `intersect` first. "Known
+  limitations" has the form that gives PostgreSQL's order.
+
 - **A column's `generated:` option reaches the table.** `add :first_tag,
   :string, generated: "GENERATED ALWAYS AS (json_extract(tags, '$[0]'))
   STORED"`, the example in the docs of `XqliteEcto3.Types.Array`, was
