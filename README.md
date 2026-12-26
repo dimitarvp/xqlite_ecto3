@@ -24,15 +24,18 @@ XqliteEcto3 is inspired by [ecto_sqlite3](https://github.com/elixir-sqlite/ecto_
 
 - **Cancel tokens threaded through `:timeout`.** Ecto's `:timeout` option produces a cancellation signal on the SQLite progress handler. A runaway query dies when you give up on it, and a statement waiting for another connection's lock stops at your deadline or at `busy_timeout`, whichever comes first. One carve-out: a transaction start, a commit and a stream's open wait for a lock on `busy_timeout` alone (see the timeout section).
 - **Structured constraint errors end-to-end.** All 13 SQLite constraint subtypes map to typed atoms (`:constraint_unique`, `:constraint_foreign_key`, `:constraint_check`, …) with structured details (`table`, `columns`, `index_name`, `constraint_name`) attached. No regex-matching error messages, locale-sensitive or otherwise.
-- **Conservative by default, opt-in where it counts.** Loose schemas stay loose. `CHECK` constraints, `MODIFY COLUMN` via table rebuild, and structured `DELETE … JOIN` rewrite are all off until you ask for them. Migrations that can be safely performed with plain SQL are. Anything that needs the 12-step SQLite rebuild dance is behind `support_alter_via_table_rebuild: true` in your repo config.
+- **Conservative by default, opt-in where it counts.** Loose schemas stay loose. `CHECK` constraints and `MODIFY COLUMN` via table rebuild are off until you ask for them. Migrations that can be safely performed with plain SQL are. Anything that needs the 12-step SQLite rebuild dance is behind `support_alter_via_table_rebuild: true` in your repo config.
 - **Custom types live at the adapter layer.** `XqliteEcto3.Types.UUID`, `Instant`, `Duration`, `TimestampTZ`, `Array`, `ExactDecimal`. Each is an `Ecto.Type` or `Ecto.ParameterizedType` module — no magic around how SQLite stores them.
 - **Bundled SQLite 3.55.0.** Inherited from xqlite. No system install, no version drift between dev/CI/prod.
 - **Shared Ecto suite integration.** The shared `ecto` + `ecto_sql` integration suites run green; every exclusion — tags, single tests, and two whole files — is documented with its reason: a permanent SQLite limitation, a tracked adapter gap, or a deliberate adapter/suite decision (`ECTO_INTEGRATION_TAGS.md` + `test/test_helper.exs` carry the full list).
 
 ## Installation
 
+Start from a project with a supervision tree; `mix new my_app --sup`
+makes one.
+
 Not on Hex yet — first release is coming. Until then, add the git dep
-to your `mix.exs`:
+to your `mix.exs` and run `mix deps.get`:
 
 ```elixir
 def deps do
@@ -46,7 +49,7 @@ Compatibility: each xqlite_ecto3 release pins exactly one xqlite minor
 series, because xqlite is pre-1.0 and its minor is the break slot. The
 current pairing is xqlite `~> 0.17.0` (pulled in automatically).
 
-A plain `mix new` project has no `config/` directory, so create it and `config/config.exs` before pasting.
+A project that `mix new` made has no `config/` directory, so create it and `config/config.exs` before pasting.
 Then configure your repo:
 
 ```elixir
@@ -72,20 +75,22 @@ One database cannot be pooled at all: a private in-memory one. `":memory:"`, the
 # config/runtime.exs
 import Config
 
-config :my_app, MyApp.Repo,
-  url: System.fetch_env!("DATABASE_URL")
+if config_env() == :prod do
+  config :my_app, MyApp.Repo,
+    url: System.fetch_env!("DATABASE_URL")
+end
 ```
 
 Accepts `sqlite:///absolute/path.db?busy_timeout=10000&journal_mode=wal` and similar. See `XqliteEcto3.URL` for the full query-parameter allowlist and error cases. (Ecto's own generic URL parsing would reject these URLs; the adapter injects a default `init/2` into repos that don't define one, translating `:url` before Ecto sees it.) If your repo defines its own `init/2`, put these two lines in it:
 
 ```elixir
 {url, config} = Keyword.pop(config, :url)
-{:ok, Keyword.merge(config, XqliteEcto3.parse_url!(url))}
+{:ok, if(url, do: Keyword.merge(config, XqliteEcto3.parse_url!(url)), else: config)}
 ```
 
 Every pooled connection caches prepared statements in an LRU keyed by SQL text (`statement_cache_size`, default 50; `0` disables) — repeated queries skip SQLite's parse/plan step, and timeouts still cancel through the cached path. Cache behavior is observable via `[:xqlite_ecto3, :statement_cache, :hit | :miss | :evicted]` telemetry.
 
-Repo-level observability rounds this out: `XqliteEcto3.txn_state(repo)` and `XqliteEcto3.connection_stats(repo)` observe a pooled connection's transaction state and SQLite's per-connection counters through the pool, and the `hooks:` config above streams per-connection update/WAL/commit/rollback/progress events to a named process — the building blocks for caller-side concurrency strategies.
+Repo-level observability rounds this out: `XqliteEcto3.txn_state(repo)` and `XqliteEcto3.connection_stats(repo)` observe a pooled connection's transaction state and SQLite's per-connection counters through the pool, and the `hooks:` config below streams per-connection update/WAL/commit/rollback/progress events to a named process — the building blocks for caller-side concurrency strategies.
 
 The adapter validates every configuration value it forwards to a PRAGMA at connect time. An unrecognized value (`journal_mode: :walk`, `foreign_keys: :nonsense`) is a structured connect error — never SQLite's silent fallback to a default. Every such error names the setting it refused as well as the value: `details` is `%{key: :journal_mode, value: :walk}` and the message reads `config journal_mode rejected: :walk`. The same error reaches the `[:xqlite_ecto3, :connect, :stop]` telemetry event as `error_reason`. One read-back caveat: `PRAGMA wal_autocheckpoint` queried through SQL always reports 0, because xqlite's WAL hook occupies SQLite's single slot and emulates the autocheckpoint. Read the effective value with `XqliteEcto3.with_xqlite(repo, &XqliteNIF.get_pragma(&1, "wal_autocheckpoint"))`.
 
@@ -110,11 +115,17 @@ end
 
 Start it under your application's supervisor — add `MyApp.Repo` to the `children` list in `lib/my_app/application.ex`.
 
-Create the database and run migrations:
+Create the database:
 
 ```bash
 mix ecto.create
-mix ecto.migrate
+```
+
+The file lands at the configured path, here `priv/repo/my_app.db`, relative to the directory the application starts in. SQLite keeps two more files beside it, `my_app.db-wal` and `my_app.db-shm`. Add all of them to `.gitignore`:
+
+```
+/priv/repo/*.db
+/priv/repo/*.db-*
 ```
 
 ### Migrating from ecto_sqlite3
@@ -170,6 +181,12 @@ defmodule MyApp.Repo.Migrations.CreateUsers do
 end
 ```
 
+Run it:
+
+```bash
+mix ecto.migrate
+```
+
 Insert with structured error handling:
 
 ```elixir
@@ -188,6 +205,68 @@ Insert with structured error handling:
 changeset.errors
 # => [email: {"has already been taken", [constraint: :unique, constraint_name: "users_email_index"]}]
 ```
+
+## Testing
+
+Ecto's SQL sandbox works: each test runs in a transaction that is rolled back at its end. Give the tests a database file of their own and the sandbox's pool:
+
+```elixir
+# config/config.exs, below the repo's own configuration
+if config_env() == :test do
+  config :my_app, MyApp.Repo,
+    database: "priv/repo/my_app_test.db",
+    pool: Ecto.Adapters.SQL.Sandbox,
+    pool_size: System.schedulers_online() * 2,
+    busy_timeout: 60_000,
+    timeout: 60_000
+end
+```
+
+Let `mix test` create and migrate that database first:
+
+```elixir
+# mix.exs, in the list that project/0 returns
+aliases: [test: ["ecto.create --quiet", "ecto.migrate --quiet", "test"]]
+```
+
+Set the sandbox's mode, and check a connection out for each test in a case template:
+
+```elixir
+# test/test_helper.exs
+ExUnit.start()
+Ecto.Adapters.SQL.Sandbox.mode(MyApp.Repo, :manual)
+
+defmodule MyApp.DataCase do
+  use ExUnit.CaseTemplate
+
+  setup tags do
+    pid = Ecto.Adapters.SQL.Sandbox.start_owner!(MyApp.Repo, shared: not tags[:async])
+    on_exit(fn -> Ecto.Adapters.SQL.Sandbox.stop_owner(pid) end)
+  end
+end
+```
+
+```elixir
+# test/user_test.exs
+defmodule MyApp.UserTest do
+  use MyApp.DataCase, async: true
+
+  test "an email is taken once" do
+    changeset = MyApp.User.changeset(%MyApp.User{}, %{name: "Alice", email: "alice@example.com"})
+
+    assert {:ok, _} = MyApp.Repo.insert(changeset)
+    assert {:error, %{errors: [email: _]}} = MyApp.Repo.insert(changeset)
+  end
+end
+```
+
+`async: true` is correct with SQLite, but it does not make these tests faster. The adapter begins transactions in `:immediate` mode, so a test in the sandbox holds SQLite's one write lock from its checkout to its end, even when it only reads. Tests of async modules therefore take turns, and a test that waits too long for its turn fails. The last three settings above are there for that:
+
+- `busy_timeout` bounds the wait for the lock. After 5 seconds, its default, the test fails with "database is locked".
+- `timeout` bounds the whole checkout, 15 seconds by default.
+- `pool_size` gives a connection to each module that ExUnit runs at once. With fewer connections, a test that finds none free can fail within a second.
+
+Set the first two longer than the longest wait. ExUnit itself stops a test after 60 seconds, the wait included. In a suite with longer waits, leave `async: true` out: modules without it run one after another and never wait for each other.
 
 ## Features
 
@@ -230,8 +309,13 @@ Inside an `Ecto.Adapters.SQL.Sandbox` test, a cancelled **write** also destroys 
 ### Structured constraint errors
 
 ```elixir
+now = NaiveDateTime.utc_now(:second)
+
+# insert_all sets no timestamps, so the row carries them
+row = %{name: "bob", email: "alice@example.com", inserted_at: now, updated_at: now}
+
 try do
-  MyApp.Repo.insert_all(MyApp.User, [%{name: "bob", email: "alice@example.com"}])
+  MyApp.Repo.insert_all(MyApp.User, [row])
 rescue
   e in XqliteEcto3.Error ->
     e.type                  # :constraint_violation
@@ -302,7 +386,9 @@ A statement that succeeds pays nothing for this. A violation costs one
 more run of the statement and two reads of `PRAGMA foreign_key_check`,
 each a scan of every table that has a foreign key. The reads stop
 after `diagnostics_budget_ms` (500 by default); the second run of the
-statement is not cut short. On one desktop machine a violation took
+statement is not cut short. A failed write that took longer than the
+budget therefore takes about twice its time, can outlast its
+`:timeout`, and still gets no diagnosis. On one desktop machine a violation took
 about 50 ms with a million rows in the tables that have a foreign key,
 and about 450 ms with ten million. On a larger database the reads do
 not finish in time. The error then arrives as SQLite gave it, with
@@ -420,10 +506,13 @@ config :xqlite_ecto3, :telemetry_enabled, true
 The adapter emits `[:xqlite_ecto3, ...]` events at the `DBConnection`
 callback layer (connect / disconnect / checkout, begin / commit /
 rollback, execute, and the streaming declare / fetch / deallocate) —
-spans with integer-nanosecond timings. Together with Ecto's own
-`[:my_app, :repo, :query]` and xqlite's `[:xqlite, ...]` events you
-get a three-layer view: pool → adapter → driver. With the flags off
-(the default) no telemetry call exists in the compiled bytecode.
+spans with integer-nanosecond timings. A repo query fires these and
+Ecto's own `[:my_app, :repo, :query]`. It fires none of xqlite's
+`[:xqlite, ...]` events, because the adapter calls xqlite's NIF
+functions directly; those come from calls you make through the
+`Xqlite` module, inside `XqliteEcto3.with_xqlite/3` for example. With
+the flags off (the default) no telemetry call exists in the compiled
+bytecode.
 OpenTelemetry plugs in downstream via `opentelemetry_telemetry` — no
 adapter-side OTel dependency. See
 [`guides/wiring_telemetry.md`](guides/wiring_telemetry.md).

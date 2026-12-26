@@ -200,13 +200,17 @@ Pick the layer that matches your observability question:
 
 ### Per-Repo dashboard
 
+Ecto measures in the runtime's native time unit, not in nanoseconds;
+convert before reporting:
+
 ```elixir
 :telemetry.attach(
   "myapp-repo-dashboard",
   [:my_app, :repo, :query],
   fn
     _, %{total_time: t}, %{source: source}, _ when is_binary(source) ->
-      StatsD.histogram("myapp.repo.#{source}.duration_us", t)
+      us = System.convert_time_unit(t, :native, :microsecond)
+      StatsD.histogram("myapp.repo.#{source}.duration_us", us)
 
     _, _, _, _ ->
       :ok
@@ -292,10 +296,9 @@ call that subscribes on its own.
 
 ## Sandbox & test environments
 
-`Ecto.Adapters.SQL.Sandbox` operates above this layer. Sandbox
-checkout / checkin / allow events are NOT emitted by xqlite_ecto3
-itself — they come from `Ecto.Adapters.SQL.Sandbox`. Attach to
-those events directly if you need sandbox observability.
+`Ecto.Adapters.SQL.Sandbox` operates above this layer. Neither
+xqlite_ecto3 nor, in ecto_sql 3.15, the sandbox itself emits events for
+a sandbox checkout, checkin or allow.
 
 (A future xqlite_ecto3-specific sandbox adapter — if we ship one —
 would emit `[:xqlite_ecto3, :sandbox, :*]`. Not present today.)

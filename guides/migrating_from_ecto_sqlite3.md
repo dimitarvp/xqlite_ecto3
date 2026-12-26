@@ -71,15 +71,18 @@ rescue
 end
 ```
 
-…remove the string match. XqliteEcto3 raises `%XqliteEcto3.Error{}` with
-a typed `:type` atom and, for a constraint violation, an
-`%XqliteEcto3.Error.Constraint{}` in `details` — its `subtype`, table,
-and columns come from SQLite's extended result code, not from the
-message:
+…remove the string match. A changeset needs no rescue: declare the
+constraint on it, and `Repo.insert/2` returns the changeset error. An
+undeclared one raises `Ecto.ConstraintError`. The calls that take no
+changeset (`insert_all`, `update_all`, `delete_all`, `query!`) raise
+`%XqliteEcto3.Error{}` with a typed `:type` atom and, for a constraint
+violation, an `%XqliteEcto3.Error.Constraint{}` in `details` — its
+`subtype`, table, and columns come from SQLite's extended result code,
+not from the message:
 
 ```elixir
 try do
-  Repo.insert!(changeset)
+  Repo.insert_all(User, rows)
 rescue
   e in XqliteEcto3.Error ->
     case e.details do
@@ -356,7 +359,7 @@ None of these are required; they exist if you want them:
 - **Instant / Duration / TimestampTZ / Array** custom types under
   `XqliteEcto3.Types.*`.
 
-## Step 6 — SQLite features both adapters inherit from xqlite
+## Step 6 — SQLite features the adapter inherits from xqlite
 
 These are xqlite-layer features. Access them through
 `XqliteEcto3.with_xqlite/3`, which hands your callback the pooled
@@ -366,7 +369,8 @@ connection's raw handle. Not unique to XqliteEcto3, but worth knowing:
 - Online backup with progress + cancellation
 - Incremental blob I/O
 - `sqlite3_serialize` / `deserialize` for in-memory snapshots
-- Extension loading (FTS5, JSON1, sqlean functions, SpatiaLite). If a
+- Full-text search (FTS5) and the JSON functions, both built in
+- Extension loading (sqlean functions, SpatiaLite). If a
   stored view, trigger or `CHECK` calls an extension's function, or a view
   searches with the full-text `MATCH`, set `trusted_schema: true` in the
   repo config; the README's Known limitations say why.
@@ -375,9 +379,12 @@ connection's raw handle. Not unique to XqliteEcto3, but worth knowing:
 
 - Every `mix ecto.*` task works the same.
 - `Repo.transaction`, nested transactions via savepoints, `Ecto.Multi`.
-- Sandbox mode for concurrent tests (`Ecto.Adapters.SQL.Sandbox`) —
-  works identically; set `pool: Ecto.Adapters.SQL.Sandbox` in test
-  config.
+- `Ecto.Adapters.SQL.Sandbox` works; set it as the `pool:` in the test
+  config. Tests of async modules are correct but take turns, because
+  each one holds SQLite's one write lock until it ends. With the default
+  settings a test that waits over 5 seconds fails with "database is
+  locked"; the README's "Testing" section shows the settings for longer
+  waits.
 - `Repo.stream/2` via the cursor protocol.
 - All the preload / query / subquery / CTE / window function surface.
 - Parameter binding, RETURNING, upsert via `on_conflict`.
@@ -397,7 +404,7 @@ connection's raw handle. Not unique to XqliteEcto3, but worth knowing:
 | Custom types | `:integer` for booleans, etc. | ditto + optional `XqliteEcto3.Types.*` |
 | Shared Ecto suite coverage | comparable | green; documented exclusions |
 | `mix ecto.*` tasks | work | work |
-| `Ecto.Adapters.SQL.Sandbox` | works | works |
+| `Ecto.Adapters.SQL.Sandbox` | works | works; tests of async modules take turns |
 | Streaming (`Repo.stream/2`) | works | works |
 
 ## If something goes wrong
@@ -407,6 +414,3 @@ Open an issue at
 schema, and the error. The adapter errs on the side of loud structured
 errors rather than silent best-effort — if a query shape isn't covered,
 you'll see it, and adding coverage is usually a small targeted change.
-
-The [ElixirForum thread](https://elixirforum.com/t/xqlite-low-level-sqlite-nif-library/)
-for xqlite is also a fine place for questions.
