@@ -121,6 +121,7 @@ defmodule XqliteEcto3.DriverConnectPragmasTest do
         {:temp_store, :mem, :invalid_temp_store},
         {:foreign_keys, :nonsense, :invalid_foreign_keys},
         {:foreign_keys, "true", :invalid_foreign_keys},
+        {:trusted_schema, "true", :invalid_trusted_schema},
         {:cache_size, :lots, :invalid_cache_size},
         {:cache_size, 1.5, :invalid_cache_size},
         {:cache_size, 2_147_483_648, :invalid_cache_size},
@@ -205,7 +206,8 @@ defmodule XqliteEcto3.DriverConnectPragmasTest do
       url =
         "sqlite:///ignored.db?auto_vacuum=incremental&wal_autocheckpoint=0" <>
           "&mmap_size=2097152&cache_size=-2000&foreign_keys=false" <>
-          "&journal_mode=truncate&synchronous=full&temp_store=file&busy_timeout=1234"
+          "&journal_mode=truncate&synchronous=full&temp_store=file&busy_timeout=1234" <>
+          "&trusted_schema=true"
 
       assert {:ok, parsed} = URL.parse(url)
       opts = Keyword.put(parsed, :database, tmp_db!("url"))
@@ -220,6 +222,7 @@ defmodule XqliteEcto3.DriverConnectPragmasTest do
       assert pragma!(state.conn, "synchronous") == 2
       assert pragma!(state.conn, "temp_store") == 1
       assert pragma!(state.conn, "busy_timeout") == 1234
+      assert pragma!(state.conn, "trusted_schema") == 1
     end
   end
 
@@ -235,21 +238,6 @@ defmodule XqliteEcto3.DriverConnectPragmasTest do
       assert pragma!(state.conn, "cache_size") == -2_000
     end
 
-    defmodule Repo, do: use(Ecto.Repo, otp_app: :xqlite_ecto3, adapter: XqliteEcto3)
-
-    test "a stored view searches with MATCH only under trusted_schema: true" do
-      path = tmp_db!("trusted_schema")
-      start_supervised!({Repo, database: path, custom_pragmas: [trusted_schema: true]})
-      Repo.query!("CREATE VIRTUAL TABLE docs USING fts5(body)")
-      Repo.query!("CREATE VIEW hits AS SELECT count(*) FROM docs WHERE docs MATCH 'beam'")
-      assert %{rows: [[1]]} = Repo.query!("PRAGMA trusted_schema")
-      assert %{rows: [[0]]} = Repo.query!("SELECT * FROM hits")
-      :ok = stop_supervised(Repo)
-      start_supervised!({Repo, database: path})
-      refused = Repo.query("SELECT * FROM hits")
-      assert {:error, %{type: :sqlite_failure, details: %{code: 1}}} = refused
-    end
-
     test "malformed entry is a structured connect error" do
       assert {:error, %XqliteEcto3.Error{type: :invalid_custom_pragma}} =
                Driver.connect(database: tmp_db!("bad_entry"), custom_pragmas: [:oops])
@@ -263,6 +251,58 @@ defmodule XqliteEcto3.DriverConnectPragmasTest do
     test "an invalid pragma name surfaces the NIF's structured error" do
       assert {:error, %XqliteEcto3.Error{type: :invalid_pragma_name}} =
                Driver.connect(database: tmp_db!("bad_name"), custom_pragmas: [{"no;pe", 1}])
+    end
+  end
+
+  describe "trusted_schema" do
+    defmodule Repo, do: use(Ecto.Repo, otp_app: :xqlite_ecto3, adapter: XqliteEcto3)
+
+    test "a connection has the value given and is off without it, read-only ones too" do
+      path = tmp_db!("trusted_schema")
+      :ok = XqliteEcto3.storage_up(database: path)
+
+      for mode <- [:readwrite, :readonly],
+          {option, read_back} <- [
+            {[], 0},
+            {[trusted_schema: false], 0},
+            {[trusted_schema: true], 1}
+          ] do
+        state = connect!([database: path, mode: mode] ++ option)
+        assert {mode, option, pragma!(state.conn, "trusted_schema")} == {mode, option, read_back}
+      end
+    end
+
+    test "a file whose CHECK calls a function SQLite refuses opens only with it on" do
+      path = tmp_db!("trusted_check")
+      {:ok, conn} = NIF.open(path)
+      {:ok, _} = NIF.set_pragma(conn, "trusted_schema", true)
+
+      :ok =
+        NIF.execute_batch(conn, """
+        CREATE VIRTUAL TABLE places USING rtree(id, low, high);
+        CREATE TABLE visits (n INTEGER, CHECK (rtreecheck('places') = 'ok'));
+        """)
+
+      :ok = NIF.close(conn)
+
+      assert {:error, %XqliteEcto3.Error{type: :cannot_execute_pragma, details: %{code: 11}}} =
+               Driver.connect(database: path)
+
+      start_supervised!({Repo, database: path, trusted_schema: true})
+      assert %{num_rows: 1} = Repo.query!("INSERT INTO visits (n) VALUES (7)")
+      assert %{rows: [[7]]} = Repo.query!("SELECT n FROM visits")
+    end
+
+    test "a stored view searches with MATCH only with it on" do
+      path = tmp_db!("trusted_view")
+      start_supervised!({Repo, database: path, trusted_schema: true})
+      Repo.query!("CREATE VIRTUAL TABLE docs USING fts5(body)")
+      Repo.query!("CREATE VIEW hits AS SELECT count(*) FROM docs WHERE docs MATCH 'beam'")
+      assert %{rows: [[0]]} = Repo.query!("SELECT * FROM hits")
+      :ok = stop_supervised(Repo)
+      start_supervised!({Repo, database: path})
+      refused = Repo.query("SELECT * FROM hits")
+      assert {:error, %{type: :sqlite_failure, details: %{code: 1}}} = refused
     end
   end
 

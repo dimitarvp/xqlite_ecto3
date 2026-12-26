@@ -249,6 +249,7 @@ defmodule XqliteEcto3.Error do
     :invalid_synchronous,
     :invalid_temp_store,
     :invalid_foreign_keys,
+    :invalid_trusted_schema,
     :invalid_cache_size,
     :invalid_auto_vacuum,
     :invalid_wal_autocheckpoint,

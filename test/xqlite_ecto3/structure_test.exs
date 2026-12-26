@@ -54,6 +54,27 @@ defmodule XqliteEcto3.StructureTest do
       assert {:ok, ^dump_path} = XqliteEcto3.structure_dump("priv", config)
       assert File.exists?(dump_path)
     end
+
+    test "structure_dump follows trusted_schema of the configuration" do
+      db = unique_path("struct_dump_trusted") <> ".db"
+      dump_path = unique_path("struct_dump_trusted") <> ".sql"
+      on_exit(fn -> Enum.each([db, dump_path], &File.rm/1) end)
+      create = "CREATE TABLE visits (n, CHECK (rtreecheck('places') = 'ok'))"
+      config = [database: db, dump_path: dump_path]
+
+      {:ok, conn} = XqliteNIF.open(db)
+      {:ok, _} = XqliteNIF.set_pragma(conn, "trusted_schema", true)
+      :ok = XqliteNIF.execute_batch(conn, create)
+      :ok = XqliteNIF.close(conn)
+
+      assert {:ok, ^dump_path} =
+               XqliteEcto3.structure_dump("priv", [trusted_schema: true] ++ config)
+
+      assert File.read!(dump_path) =~ create
+
+      assert {:error, {:invalid_trusted_schema, {:trusted_schema, "true"}}} =
+               XqliteEcto3.structure_dump("priv", [trusted_schema: "true"] ++ config)
+    end
   end
 
   # ---------------------------------------------------------------------------
@@ -132,6 +153,22 @@ defmodule XqliteEcto3.StructureTest do
 
     assert {:ok, ^dump_path} =
              XqliteEcto3.structure_load("priv", [limits: [expr_depth: 400]] ++ config)
+  end
+
+  test "structure_load follows trusted_schema of the configuration" do
+    dump_path = unique_path("struct_load_trusted") <> ".sql"
+    db = unique_path("struct_load_trusted") <> ".db"
+    on_exit(fn -> Enum.each([dump_path, db], &File.rm/1) end)
+    File.write!(dump_path, "CREATE TABLE visits (n, CHECK (rtreecheck('places') = 'ok'));")
+    config = [database: db, dump_path: dump_path]
+
+    assert {:error, _reason} = XqliteEcto3.structure_load("priv", config)
+
+    assert {:error, {:invalid_trusted_schema, {:trusted_schema, "true"}}} =
+             XqliteEcto3.structure_load("priv", [trusted_schema: "true"] ++ config)
+
+    assert {:ok, ^dump_path} =
+             XqliteEcto3.structure_load("priv", [trusted_schema: true] ++ config)
   end
 
   test "structure_load waits for another connection's write lock" do

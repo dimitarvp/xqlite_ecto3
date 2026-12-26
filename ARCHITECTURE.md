@@ -225,7 +225,8 @@ only one that says no — and has xqlite judge `:limits` on an in-memory
 connection (`validate_limits/1`), so a refusal is xqlite's own reason. Then it
 opens the database, sets the limits (`put_limits/2`, first, because SQLite reads
 the schema under them) and applies pragmas in a fixed
-order: `auto_vacuum` (before anything writes a page), `busy_timeout`,
+order: `trusted_schema` (SQLite reads the schema under it too), `auto_vacuum`
+(before anything writes a page), `busy_timeout`,
 `journal_mode`, `foreign_keys`, `cache_size`, `synchronous`, `temp_store`,
 `wal_autocheckpoint`, `mmap_size`, and `custom_pragmas` last so explicit
 configuration wins. Each PRAGMA write goes through `set_pragma/3`, which waits

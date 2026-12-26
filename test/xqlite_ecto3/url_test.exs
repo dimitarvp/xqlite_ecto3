@@ -62,7 +62,8 @@ defmodule XqliteEcto3.URLTest do
     end
 
     test "boolean: accepts true/false/on/off/1/0" do
-      for {input, expected} <- [
+      for key <- [:foreign_keys, :trusted_schema],
+          {input, expected} <- [
             {"true", true},
             {"false", false},
             {"on", true},
@@ -70,8 +71,8 @@ defmodule XqliteEcto3.URLTest do
             {"1", true},
             {"0", false}
           ] do
-        assert {:ok, opts} = URL.parse("sqlite:///x?foreign_keys=#{input}")
-        assert opts[:foreign_keys] == expected
+        assert {:ok, opts} = URL.parse("sqlite:///x?#{key}=#{input}")
+        assert opts[key] == expected
       end
     end
 

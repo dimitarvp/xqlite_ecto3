@@ -363,9 +363,8 @@ connection's raw handle. Not unique to XqliteEcto3, but worth knowing:
 - `sqlite3_serialize` / `deserialize` for in-memory snapshots
 - Extension loading (FTS5, JSON1, sqlean functions, SpatiaLite). If a
   stored view, trigger or `CHECK` calls an extension's function, or a view
-  searches with the full-text `MATCH`, set
-  `custom_pragmas: [trusted_schema: true]` in the repo config; the README's
-  Known limitations say why.
+  searches with the full-text `MATCH`, set `trusted_schema: true` in the
+  repo config; the README's Known limitations say why.
 
 ## What does NOT change
 

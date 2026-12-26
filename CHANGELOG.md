@@ -109,9 +109,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   you load. A statement that reaches one raises
   `%XqliteEcto3.Error{type: :sqlite_failure}` with a message such as
   `unsafe use of MATCH()`. In the queries you send, the same functions work
-  as before. If you trust the database's schema, set
-  `custom_pragmas: [trusted_schema: true]` in the repo configuration. The
-  README's Known limitations say how a full-text view works without it.
+  as before. If you trust the database's schema, set the new option
+  `trusted_schema: true` in the repo configuration. The README's Known
+  limitations say how a full-text view works without it.
 
 - **Breaking, pre-1.0: a message of the `hooks:` option is `{kind, map}`,
   and the map always holds `:tag`.** xqlite 0.17 sends them that way.
@@ -554,6 +554,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reads the schema. `mix ecto.load` runs the dump under them too. An entry
   xqlite refuses fails the connect under xqlite's own reason:
   `:invalid_limit_category`, `:invalid_limit_value` or `:invalid_option`.
+
+- **The repo option `:trusted_schema`.** `trusted_schema: true`, or
+  `trusted_schema=true` in a URL, turns SQLite's setting of that name on for
+  every pooled connection, before anything reads the schema, and
+  `mix ecto.dump` and `mix ecto.load` run under it too. A database needs it
+  when a check, a generated column, a view or a trigger stored in it calls a
+  function SQLite refuses while the setting is off, as it is without the
+  option. Anything but a boolean fails the connect and both tasks with
+  `:invalid_trusted_schema`.
 
 - **`create constraint` and `drop constraint` work for a CHECK.**
   `create constraint(:products, :price_positive, check: "price > 0")`

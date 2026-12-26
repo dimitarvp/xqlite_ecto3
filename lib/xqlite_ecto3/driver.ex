@@ -41,6 +41,7 @@ defmodule XqliteEcto3.Driver do
     synchronous = Keyword.get(opts, :synchronous, :normal)
     temp_store = Keyword.get(opts, :temp_store, :memory)
     foreign_keys = Keyword.get(opts, :foreign_keys, true)
+    trusted_schema = Keyword.get(opts, :trusted_schema, false)
     cache_size = Keyword.get(opts, :cache_size, -64_000)
     auto_vacuum = Keyword.get(opts, :auto_vacuum)
     wal_autocheckpoint = Keyword.get(opts, :wal_autocheckpoint)
@@ -66,6 +67,7 @@ defmodule XqliteEcto3.Driver do
              {:ok, synchronous} <- validate_synchronous(synchronous),
              {:ok, temp_store} <- validate_temp_store(temp_store),
              {:ok, foreign_keys} <- validate_foreign_keys(foreign_keys),
+             {:ok, trusted_schema} <- validate_trusted_schema(trusted_schema),
              {:ok, cache_size} <- validate_cache_size(cache_size),
              {:ok, auto_vacuum} <- validate_auto_vacuum(auto_vacuum),
              {:ok, wal_autocheckpoint} <- validate_wal_autocheckpoint(wal_autocheckpoint),
@@ -81,6 +83,8 @@ defmodule XqliteEcto3.Driver do
           # journal_mode=wal below writes the header, so this must go first
           # (existing databases additionally need VACUUM — SQLite semantics).
           with :ok <- put_limits(conn, limits),
+               # before the other pragmas: journal_mode reads the schema under this setting
+               {:ok, _} <- set_pragma(conn, "trusted_schema", trusted_schema),
                {:ok, _} <- set_optional_pragma(conn, "auto_vacuum", writable(auto_vacuum, mode)),
                {:ok, _} <- set_pragma(conn, "busy_timeout", busy_timeout_ms),
                {:ok, _} <-
@@ -186,6 +190,12 @@ defmodule XqliteEcto3.Driver do
 
   defp validate_foreign_keys(flag) when is_boolean(flag), do: {:ok, flag}
   defp validate_foreign_keys(other), do: {:error, {:invalid_foreign_keys, {:foreign_keys, other}}}
+
+  @doc false
+  def validate_trusted_schema(flag) when is_boolean(flag), do: {:ok, flag}
+
+  def validate_trusted_schema(other),
+    do: {:error, {:invalid_trusted_schema, {:trusted_schema, other}}}
 
   defp validate_cache_size(size) when size in -2_147_483_648..2_147_483_647, do: {:ok, size}
   defp validate_cache_size(other), do: {:error, {:invalid_cache_size, {:cache_size, other}}}

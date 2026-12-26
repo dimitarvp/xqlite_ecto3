@@ -34,6 +34,7 @@ defmodule XqliteEcto3.URL do
       temp_store = default | file | memory
       auto_vacuum = none | full | incremental
       foreign_keys = true | false | on | off | 1 | 0
+      trusted_schema = true | false | on | off | 1 | 0
       busy_timeout = <non-negative 32-bit integer ms> | infinity
       cache_size = <32-bit integer, negative = KB>
       wal_autocheckpoint = <non-negative 32-bit integer pages>
@@ -41,6 +42,10 @@ defmodule XqliteEcto3.URL do
 
   `busy_timeout=infinity` is not forever: it is 2_147_483_647 ms,
   about 24.8 days, the most SQLite takes.
+
+  `trusted_schema` is off without this parameter, and SQLite then refuses
+  some functions in the `CHECK`s, generated columns, views and triggers
+  the database stores; turn it on when they need one and you trust them.
 
   ### Pool and DBConnection tuning
 
@@ -63,6 +68,7 @@ defmodule XqliteEcto3.URL do
     "temp_store" => {:temp_store, :atom_enum, [:default, :file, :memory]},
     "auto_vacuum" => {:auto_vacuum, :atom_enum, [:none, :full, :incremental]},
     "foreign_keys" => {:foreign_keys, :boolean, nil},
+    "trusted_schema" => {:trusted_schema, :boolean, nil},
     "busy_timeout" => {:busy_timeout, :timeout_int32, nil},
     "cache_size" => {:cache_size, :int32, nil},
     "wal_autocheckpoint" => {:wal_autocheckpoint, :non_neg_int32, nil},

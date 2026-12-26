@@ -273,6 +273,7 @@ defmodule XqliteEcto3.ConnectRefusalLawTest do
       {:synchronous, :invalid_synchronous, &(&1 in @synchronous_levels), @synchronous_levels},
       {:temp_store, :invalid_temp_store, &(&1 in @temp_stores), @temp_stores},
       {:foreign_keys, :invalid_foreign_keys, &is_boolean/1, [true, false]},
+      {:trusted_schema, :invalid_trusted_schema, &is_boolean/1, [true, false]},
       {:cache_size, :invalid_cache_size, &(&1 in -2_147_483_648..@int32_max), []},
       {:auto_vacuum, :invalid_auto_vacuum, &(is_nil(&1) or &1 in @auto_vacuum_modes),
        @auto_vacuum_modes},

@@ -643,10 +643,12 @@ defmodule XqliteEcto3 do
   def structure_dump(default, config) do
     database = Keyword.fetch!(config, :database)
     path = config[:dump_path] || Path.join(default, "structure.sql")
+    trusted_schema = Keyword.get(config, :trusted_schema, false)
 
-    with :ok <- create_dump_dir(path),
+    with {:ok, trusted_schema} <- XqliteEcto3.Driver.validate_trusted_schema(trusted_schema),
+         :ok <- create_dump_dir(path),
          :ok <- ensure_sqlite3_executable(),
-         {:ok, dump} <- run_sqlite3_dump(database),
+         {:ok, dump} <- run_sqlite3_dump(database, trusted_schema),
          :ok <- write_dump(path, dump) do
       {:ok, path}
     end
@@ -669,8 +671,10 @@ defmodule XqliteEcto3 do
     end
   end
 
-  defp run_sqlite3_dump(database) do
-    case System.cmd("sqlite3", [database, ".dump"], stderr_to_stdout: true) do
+  defp run_sqlite3_dump(database, trusted_schema) do
+    setting = if trusted_schema, do: ["-cmd", "PRAGMA trusted_schema=1"], else: []
+
+    case System.cmd("sqlite3", setting ++ [database, ".dump"], stderr_to_stdout: true) do
       {dump, 0} -> {:ok, dump}
       {output, _code} -> {:error, output}
     end
@@ -696,22 +700,27 @@ defmodule XqliteEcto3 do
 
     case File.read(path) do
       {:ok, sql} ->
-        load_structure(database, Keyword.get(config, :limits, []), path, sql)
+        load_structure(database, config, path, sql)
 
       {:error, reason} ->
         {:error, "Could not read #{path}: #{inspect(reason)}"}
     end
   end
 
-  defp load_structure(database, limits, path, sql) do
+  defp load_structure(database, config, path, sql) do
+    limits = Keyword.get(config, :limits, [])
+    trusted_schema = Keyword.get(config, :trusted_schema, false)
+
     with {:ok, limits} <- XqliteEcto3.Driver.validate_limits(limits),
+         {:ok, trusted_schema} <- XqliteEcto3.Driver.validate_trusted_schema(trusted_schema),
          {:ok, conn} <- XqliteNIF.open(database),
-         do: run_structure_batch(conn, limits, path, sql)
+         do: run_structure_batch(conn, limits, trusted_schema, path, sql)
   end
 
-  defp run_structure_batch(conn, limits, path, sql) do
+  defp run_structure_batch(conn, limits, trusted_schema, path, sql) do
     result =
       with :ok <- XqliteEcto3.Driver.put_limits(conn, limits),
+           {:ok, _} <- XqliteNIF.set_pragma(conn, "trusted_schema", trusted_schema),
            do: Xqlite.execute_batch(conn, sql)
 
     closed = XqliteNIF.close(conn)
