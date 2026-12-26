@@ -422,6 +422,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`Repo.update_all` with a `values/2` join writes the rows its query
+  selects.** The parameters of a values list that followed a join with a
+  parameter in its `on:` took each other's numbers. The update then wrote
+  other rows without an error, wrote none, or failed with "statement takes
+  4 parameters, 5 given". Each cell of a values list now has its own
+  number, so a query with `distinct:` over such a list works as well.
+
+- **Breaking: `select:` in an `update_all` or a `delete_all` with a join
+  raises `Ecto.QueryError` for a field of a joined source.** SQLite's
+  `RETURNING` names only the written table, and the adapter wrote the bare
+  column name. `select: {p.id, u.name}` returned the post's own `name`
+  when it had one and failed with "no such column" when it had none. Now
+  it raises and writes nothing. Read the joined fields with a query of
+  their own before the write.
+
+- **`inc:` in an `update_all` with a join works when a joined table has a
+  column of the same name.** It failed with "ambiguous column name".
+
+- **`Repo.delete_all` with a join works for a primary key with a
+  `source:`.** The adapter wrote the field's name in place of the
+  column's, and SQLite answered "no such column".
+
 - **A nested expression answers what its Elixir form says.** Some
   operands were written without the parentheses they need. SQLite then
   bound them another way and answered wrong rows without an error, and in

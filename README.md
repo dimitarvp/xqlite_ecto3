@@ -572,7 +572,7 @@ from(c in Comment, join: u in User, on: u.id == c.author_id, where: is_nil(c.pos
 |> MyApp.Repo.delete_all()
 ```
 
-Generates `DELETE FROM comments WHERE id IN (SELECT c0.id FROM comments AS c0 INNER JOIN users AS u1 ON u1.id = c0.author_id WHERE c0.post_id IS NULL)`. Conservative: any query shape we cannot safely rewrite raises a structured `Ecto.QueryError` — no best-effort guessing.
+Generates `DELETE FROM comments WHERE id IN (SELECT c0.id FROM comments AS c0 INNER JOIN users AS u1 ON u1.id = c0.author_id WHERE c0.post_id IS NULL)`. Conservative: any query shape we cannot safely rewrite raises a structured `Ecto.QueryError` — no best-effort guessing. The rewrite finds the rows by their primary key, so a row whose key is `NULL` (SQLite allows that in a key that is not an `INTEGER PRIMARY KEY`) is not deleted.
 
 ### UPDATE with JOIN
 

@@ -610,7 +610,7 @@ defmodule XqliteEcto3.Connection do
   defp assert_single_pk!(schema, query) do
     case schema.__schema__(:primary_key) do
       [pk] ->
-        pk
+        schema.__schema__(:field_source, pk)
 
       [] ->
         raise Ecto.QueryError,
@@ -1294,9 +1294,13 @@ defmodule XqliteEcto3.Connection do
   end
 
   defp update_op(:inc, quoted_key, value, sources, query) do
+    {_, name, _} = elem(sources, 0)
+
     [
       quoted_key,
       " = ",
+      name,
+      ?.,
       quoted_key,
       " + " | maybe_paren(value, sources, query)
     ]
@@ -1598,8 +1602,7 @@ defmodule XqliteEcto3.Connection do
     [??, Integer.to_string(ix + 1)]
   end
 
-  # SQLite's RETURNING clause takes no table qualifier, so the field is
-  # emitted bare (both clauses below).
+  # SQLite's RETURNING knows only the written table, and not by its alias.
   defp expr({{:., _, [{:parent_as, _, [{:&, _, [_idx]}]}, field]}, _, []}, _sources, %{
          returning: true
        })
@@ -1607,9 +1610,18 @@ defmodule XqliteEcto3.Connection do
     quote_name(field)
   end
 
-  defp expr({{:., _, [{:&, _, [_idx]}, field]}, _, []}, _sources, %{returning: true})
+  defp expr({{:., _, [{:&, _, [0]}, field]}, _, []}, _sources, %{returning: true})
        when is_atom(field) do
     quote_name(field)
+  end
+
+  defp expr({{:., _, [{:&, _, [idx]}, field]}, _, []}, _sources, %{returning: true} = query)
+       when idx > 0 do
+    raise Ecto.QueryError,
+      query: query,
+      message:
+        "SQLite's RETURNING names only the written table, so `select` cannot return " <>
+          "the field #{inspect(field)} of a joined source"
   end
 
   defp expr({{:., _, [{:parent_as, _, [as]}, field]}, _, []}, _sources, query)
@@ -1964,8 +1976,8 @@ defmodule XqliteEcto3.Connection do
   end
 
   defp values_expr(types, idx) do
-    intersperse_reduce(types, ?,, idx, fn {_field, type}, idx ->
-      {[?$, Integer.to_string(idx), ?:, ?:, column_type(type, nil)], idx + 1}
+    intersperse_reduce(types, ?,, idx, fn _type, idx ->
+      {[??, Integer.to_string(idx)], idx + 1}
     end)
   end
 
