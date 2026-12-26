@@ -108,11 +108,16 @@ bare declaration; expression indexes always report their real name.
 See the `XqliteEcto3.UniqueIndexNames` moduledoc for the full
 contract.
 
-Foreign keys: SQLite's FK error names no constraint, so under the
-default config `foreign_key_constraint/3` and `no_assoc_constraint/3`
-do not convert — the structured `XqliteEcto3.Error` is raised instead.
-Set `rich_fk_diagnostics: true` and both convert with real,
-convention-synthesized constraint names.
+Foreign keys: SQLite's FK error names no constraint. After a violation
+XqliteEcto3 looks for the rows that caused it and gives the constraint
+Ecto's conventional name, `<table>_<column>_fkey`, so
+`foreign_key_constraint/3`, `assoc_constraint/3` and
+`no_assoc_constraint/3` convert. A violation the changeset does not
+declare raises `Ecto.ConstraintError`. When the search does not finish
+within `diagnostics_budget_ms` (500 by default), as on a large
+database, or is turned off with `rich_fk_diagnostics: false`, the
+structured `XqliteEcto3.Error` is raised instead. The README's "Rich FK
+diagnostics" says what the search costs.
 
 NOT NULL: a violation raises the structured `XqliteEcto3.Error`
 (table and column intact) rather than an `Ecto.ConstraintError` —

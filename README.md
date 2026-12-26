@@ -24,7 +24,7 @@ XqliteEcto3 is inspired by [ecto_sqlite3](https://github.com/elixir-sqlite/ecto_
 
 - **Cancel tokens threaded through `:timeout`.** Ecto's `:timeout` option produces a cancellation signal on the SQLite progress handler. A runaway query dies when you give up on it, and a statement waiting for another connection's lock stops at your deadline or at `busy_timeout`, whichever comes first. One carve-out: a transaction start, a commit and a stream's open wait for a lock on `busy_timeout` alone (see the timeout section).
 - **Structured constraint errors end-to-end.** All 13 SQLite constraint subtypes map to typed atoms (`:constraint_unique`, `:constraint_foreign_key`, `:constraint_check`, …) with structured details (`table`, `columns`, `index_name`, `constraint_name`) attached. No regex-matching error messages, locale-sensitive or otherwise.
-- **Conservative by default, opt-in where it counts.** Loose schemas stay loose. `CHECK` constraints, `MODIFY COLUMN` via table rebuild, rich FK diagnostics, and structured `DELETE … JOIN` rewrite are all off until you ask for them. Migrations that can be safely performed with plain SQL are. Anything that needs the 12-step SQLite rebuild dance is behind `support_alter_via_table_rebuild: true` in your repo config.
+- **Conservative by default, opt-in where it counts.** Loose schemas stay loose. `CHECK` constraints, `MODIFY COLUMN` via table rebuild, and structured `DELETE … JOIN` rewrite are all off until you ask for them. Migrations that can be safely performed with plain SQL are. Anything that needs the 12-step SQLite rebuild dance is behind `support_alter_via_table_rebuild: true` in your repo config.
 - **Custom types live at the adapter layer.** `XqliteEcto3.Types.UUID`, `Instant`, `Duration`, `TimestampTZ`, `Array`, `ExactDecimal`. Each is an `Ecto.Type` or `Ecto.ParameterizedType` module — no magic around how SQLite stores them.
 - **Bundled SQLite 3.55.0.** Inherited from xqlite. No system install, no version drift between dev/CI/prod.
 - **Shared Ecto suite integration.** The shared `ecto` + `ecto_sql` integration suites run green; every exclusion — tags, single tests, and two whole files — is documented with its reason: a permanent SQLite limitation, a tracked adapter gap, or a deliberate adapter/suite decision (`ECTO_INTEGRATION_TAGS.md` + `test/test_helper.exs` carry the full list).
@@ -255,21 +255,17 @@ column intact) rather than an `Ecto.ConstraintError`: Ecto has no
 `not_null_constraint/3` to declare, so no changeset could ever match
 one. Catch it before the database with `validate_required/2`.
 
-### Rich FK diagnostics (opt-in)
+### Rich FK diagnostics
 
 SQLite reports every foreign-key violation as a bare
 `FOREIGN KEY constraint failed` — no table, no column, no constraint
-name — so `foreign_key_constraint/3` changeset matching is impossible
-on a stock SQLite adapter. With
-
-```elixir
-config :my_app, MyApp.Repo, rich_fk_diagnostics: true
-```
-
-the adapter replays the failed statement under deferred FK
-enforcement inside a throwaway savepoint, reads
-`PRAGMA foreign_key_check` + `foreign_key_list`, and attaches the
-exact violations to the error:
+name — so on its own it gives `foreign_key_constraint/3` nothing to
+match. After a violation the adapter therefore looks for the rows that
+caused it, by default. Inside a savepoint that it rolls back at the
+end, it reads `PRAGMA foreign_key_check`, runs the failed statement
+again with the foreign-key checks deferred, and reads
+`PRAGMA foreign_key_check` + `foreign_key_list`. It attaches the exact
+violations to the error:
 
 ```elixir
 e.details.fk_violations
@@ -280,11 +276,11 @@ e.details.fk_violations
 ```
 
 The synthesized name follows Ecto's default convention, so
-`foreign_key_constraint(:user_id)` — and `no_assoc_constraint/3` on
-a `Repo.delete` of a still-referenced parent — converts the violation
-into a changeset error exactly like PostgreSQL does. (Without the
-flag, neither converts: SQLite names no FK constraint, so the
-structured error is raised instead.) The replay diffs
+`foreign_key_constraint(:user_id)` and `assoc_constraint/3` — and
+`no_assoc_constraint/3` on a `Repo.delete` of a still-referenced
+parent — convert the violation into a changeset error exactly like
+PostgreSQL does. A violation the changeset does not declare raises
+`Ecto.ConstraintError`. The replay diffs
 `foreign_key_check` against a baseline taken inside the savepoint, so
 rows that already violated before the statement — orphans written
 under `foreign_keys: false` or by another tool — are not blamed on
@@ -300,22 +296,38 @@ empty list; at most 24 violations are attached, more setting
 at a `COMMIT` is diagnosed in place, without a replay — and with no
 baseline to subtract, since there is no pre-transaction scan, so on
 that path pre-existing orphans of any table are reported beside the
-transaction's own. Zero cost on the happy path —
-the replay runs only after a violation, and any diagnostic failure
-degrades to the original error
-(`fk_diagnostics: {:unavailable, reason}`), never masking it.
+transaction's own.
+
+A statement that succeeds pays nothing for this. A violation costs one
+more run of the statement and two reads of `PRAGMA foreign_key_check`,
+each a scan of every table that has a foreign key. The reads stop
+after `diagnostics_budget_ms` (500 by default); the second run of the
+statement is not cut short. On one desktop machine a violation took
+about 50 ms with a million rows in the tables that have a foreign key,
+and about 450 ms with ten million. On a larger database the reads do
+not finish in time. The error then arrives as SQLite gave it, with
+`fk_diagnostics: {:unavailable, :operation_cancelled}` and no
+violations, and the call raises it: nothing converts it into a
+changeset error. The same holds for every other failure of the
+diagnosis (`fk_diagnostics: {:unavailable, reason}`). To make a
+violation fail fast, set a smaller `diagnostics_budget_ms`, which also
+shortens the unique-index lookup below, or turn the diagnosis off:
+
+```elixir
+config :my_app, MyApp.Repo, rich_fk_diagnostics: false
+```
+
+No foreign-key violation then becomes a changeset error: the call
+raises `XqliteEcto3.Error`.
+
 Caveat: explicitly named FK constraints still need
 `foreign_key_constraint(:field, name: ...)` with the synthesized
 name — SQLite does not store FK constraint names.
-Four more caveats: under lock contention the replay's reads wait for
+Three more caveats: under lock contention the replay's reads wait for
 the lock until the allowance ends or `busy_timeout` gives up,
 whichever comes first, while the replayed write and the savepoint
-release that cleans up after it wait on `busy_timeout` alone; its
-`PRAGMA foreign_key_check` scans every table,
-so on a large database the scan runs out of allowance and is
-cancelled, reporting
-`fk_diagnostics: {:unavailable, :operation_cancelled}` with no
-violations attached; SQLite does not undo `last_insert_rowid()` on
+release that cleans up after it wait on `busy_timeout` alone;
+SQLite does not undo `last_insert_rowid()` on
 rollback, so after a replay the connection reports the rowid of the
 rolled-back phantom row until the next successful insert; and
 streamed DML (`Ecto.Adapters.SQL.stream/4`) skips the replay — the
@@ -560,7 +572,7 @@ Permanent SQLite constraints (not adapter choices):
 - No schemas/namespaces (`@schema_prefix` is excluded; `ATTACH DATABASE` workaround not wired up)
 - No `FOR UPDATE` row-level locks
 - No user/role/GRANT system — file permissions are the only access gate
-- Foreign-key violation errors do not carry the FK name (`SQLITE_CONSTRAINT_FOREIGNKEY` has no name field) — the opt-in `rich_fk_diagnostics: true` recovers table/columns/rowid and a convention-synthesized name (see Features)
+- Foreign-key violation errors do not carry the FK name (`SQLITE_CONSTRAINT_FOREIGNKEY` has no name field) — after a violation the adapter recovers table/columns/rowid and a convention-synthesized name (see Rich FK diagnostics under Features)
 - `ON DELETE SET NULL` / `SET DEFAULT` always apply to every column of the foreign key — there is no PostgreSQL-15-style per-column list (`ON DELETE SET NULL (col)`). Workarounds: split the relationship into separate single-column foreign keys, or create an `AFTER DELETE` trigger on the parent (via `execute/2` in a migration) that nulls exactly the columns you need
 - `ALTER TABLE` cannot modify primary keys or foreign keys in-place (rebuild required), and the rebuild does not repoint references either
 - SQLite's `strftime %f` is millisecond-precision; microsecond-exact datetime arithmetic rounds

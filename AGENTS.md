@@ -112,7 +112,8 @@ which SQL generation has no error return for.
 - The table rebuild is opt-in (`support_alter_via_table_rebuild: true`)
   and refuses loudly whatever it cannot preserve; a silent drop is the
   cardinal sin. `RebuildVerification` re-reads the table independently
-  before COMMIT. Rich FK diagnostics need `rich_fk_diagnostics: true`.
+  before COMMIT. Rich FK diagnostics are on unless
+  `rich_fk_diagnostics: false`.
 - The driver re-syncs its cached transaction flag on transaction control
   arriving as raw SQL, skipping what SQLite's tokenizer skips; a raw
   `BEGIN` through a pool stays unsafe above pool size 1.

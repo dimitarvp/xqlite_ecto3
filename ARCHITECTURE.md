@@ -179,7 +179,7 @@ keeping the structured details SQLite gave with
 
 `Error.wrap/1` produces `%XqliteEcto3.Error{type:, message:, details:}`;
 `Driver.wrap_execute_error/5` then runs `UniqueIndexNames.resolve/4` always and
-`FkDiagnostics` only under `rich_fk_diagnostics: true`, and stamps
+`FkDiagnostics` unless `rich_fk_diagnostics: false`, and stamps
 `:statement`. It runs only on a connection the disconnect verdict kept (flow
 4). `Ecto.Adapters.SQL`
 (`deps/ecto_sql/lib/ecto/adapters/sql.ex:1212`) calls

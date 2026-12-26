@@ -113,6 +113,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `trusted_schema: true` in the repo configuration. The README's Known
   limitations say how a full-text view works without it.
 
+- **Breaking, pre-1.0: a violated foreign key becomes a changeset error
+  without an option.** `rich_fk_diagnostics` is `true` by default, where it
+  was `false`. `foreign_key_constraint/3`, `assoc_constraint/3` and
+  `no_assoc_constraint/3` now give a changeset error, and a violation the
+  changeset does not declare raises `Ecto.ConstraintError`; all of them
+  raised `%XqliteEcto3.Error{}` before. A statement that succeeds costs
+  nothing more. After a violation the statement runs once more, between two
+  reads of `PRAGMA foreign_key_check`, in a savepoint that is rolled back.
+  The reads stop after `diagnostics_budget_ms` (500 by default). When they
+  do not finish, as on a large database, the call raises
+  `%XqliteEcto3.Error{}` as before, with
+  `fk_diagnostics: {:unavailable, reason}` in `details`. Set
+  `rich_fk_diagnostics: false` to keep the old behaviour, or a smaller
+  budget to wait less.
+
 - **Breaking, pre-1.0: a message of the `hooks:` option is `{kind, map}`,
   and the map always holds `:tag`.** xqlite 0.17 sends them that way.
   Change your listener's matches:
@@ -1112,8 +1127,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the adapter's `:boolean` loader and is covered by adapter-owned
   tests.
 
-- **Rich FK diagnostics (opt-in).** `rich_fk_diagnostics: true` repo
-  config. SQLite reports FK violations with no table, column, or
+- **Rich FK diagnostics.** `rich_fk_diagnostics` repo config, on by
+  default. SQLite reports FK violations with no table, column, or
   constraint name; with the flag on, the adapter replays the failed
   statement under `defer_foreign_keys` inside a throwaway savepoint,
   reads `PRAGMA foreign_key_check` + `foreign_key_list`, and attaches
@@ -1647,8 +1662,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   type, and value.
 
 - **A foreign-key violation without rich diagnostics surfaces the
-  structured error instead of a nil constraint name.** With the
-  default `rich_fk_diagnostics: false`, `to_constraints/2` returned
+  structured error instead of a nil constraint name.** With
+  `rich_fk_diagnostics: false`, `to_constraints/2` returned
   `[foreign_key: nil]`: a declared `foreign_key_constraint/3` never
   matched (`Ecto.ConstraintError` advising the very call the user
   already made), and `match: :suffix`/`:prefix`/regex crashed with a

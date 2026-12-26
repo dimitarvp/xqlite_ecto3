@@ -33,7 +33,7 @@ defmodule XqliteEcto3.FkDiagnosticsTest do
     )
   end
 
-  defp start_conn(path, opts \\ []) do
+  defp start_conn(path, opts) do
     {:ok, pid} =
       DBConnection.start_link(
         XqliteEcto3.Driver,
@@ -292,7 +292,7 @@ defmodule XqliteEcto3.FkDiagnosticsTest do
   end
 
   test "flag off keeps today's blind error", %{path: path} do
-    pid = start_conn(path <> ".off")
+    pid = start_conn(path <> ".off", rich_fk_diagnostics: false)
 
     on_exit(fn ->
       for ext <- ["", "-wal", "-shm"], do: File.rm(path <> ".off" <> ext)

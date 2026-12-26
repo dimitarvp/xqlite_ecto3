@@ -52,7 +52,7 @@ true
 | `[:xqlite_ecto3, :handle_declare, :*]` | a streaming cursor opens | `:sql`, `:query` |
 | `[:xqlite_ecto3, :handle_fetch, :*]` | streaming batch fetched | `:cursor` |
 | `[:xqlite_ecto3, :handle_deallocate, :*]` | streaming cursor closed | `:cursor` |
-| `[:xqlite_ecto3, :fk_diagnostics, :*]` | opt-in rich FK diagnosis ran after an FK violation | `:conn`, `:mode` (`:replay` or `:in_transaction`); on `:stop` also `:violations_count` (rows carried, capped), `:violations_total` (the real number), `:diagnostics_status` (`:ok` \| `:truncated` \| `:unavailable`) |
+| `[:xqlite_ecto3, :fk_diagnostics, :*]` | the rich FK diagnosis ran after an FK violation | `:conn`, `:mode` (`:replay` or `:in_transaction`); on `:stop` also `:violations_count` (rows carried, capped), `:violations_total` (the real number), `:diagnostics_status` (`:ok` \| `:truncated` \| `:unavailable`) |
 | `[:xqlite_ecto3, :unique_index_names, :*]` | the real index name behind a UNIQUE violation was read back | `:conn`, `:table`, `:columns`; on `:stop` also `:candidate_count` (unique indexes covering the violated columns), `:index_reads` (PRAGMA reads made), `:lookup_status` (`:ok` \| `:ambiguous` \| `:unavailable`) |
 | `[:xqlite_ecto3, :statement_cache, :hit]` | a cached prepared statement was reused | `:conn`, `:sql` |
 | `[:xqlite_ecto3, :statement_cache, :miss]` | the statement was not in the cache (this includes SQL that then fails to prepare, such as several statements in one call) | `:conn`, `:sql` |
@@ -61,7 +61,8 @@ true
 Both error-path spans stay silent when their diagnosis does not run:
 neither fires when `diagnostics_budget_ms` is `0`, and neither fires
 when the failed statement's own deadline is already inside the 20 ms
-reserve each one leaves for the error path that follows it. Missing
+reserve each one leaves for the error path that follows it. The FK
+one never fires with `rich_fk_diagnostics: false` either. Missing
 spans on a repo with a short `:timeout` are that, not a lost event. The index lookup also covers both forms a UNIQUE
 violation message takes: on the form that names the index rather than
 the table and columns, `:start` carries `table: nil` and `columns: []`

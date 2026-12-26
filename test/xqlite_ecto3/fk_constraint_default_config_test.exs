@@ -1,11 +1,12 @@
 defmodule XqliteEcto3.FkConstraintDefaultConfigTest do
   @moduledoc """
-  With the shipped default `rich_fk_diagnostics: false`, SQLite's generic FK
+  Without the option `rich_fk_diagnostics` the diagnosis runs and names the
+  constraint. With `rich_fk_diagnostics: false`, SQLite's generic FK
   error names no constraint, so `to_constraints/2` must return `[]` and let
   ecto_sql re-raise the structured error. A nil constraint name instead
   crashed Ecto's suffix/prefix/regex matching and rendered `* nil` advice.
-  The main suite's repos run with rich diagnostics ON, which is why this
-  file boots its own repo.
+  The main suite's repos set the option, which is why this file boots its
+  own repo.
   """
   use ExUnit.Case, async: true
 
@@ -31,14 +32,15 @@ defmodule XqliteEcto3.FkConstraintDefaultConfigTest do
     end
   end
 
-  setup do
+  setup context do
     db =
       Path.join(
         System.tmp_dir!(),
         "xqlite_ecto3_fk_plain_#{System.pid()}_#{:erlang.unique_integer([:positive])}.db"
       )
 
-    start_supervised!({PlainRepo, database: db, pool_size: 1, rich_fk_diagnostics: false})
+    option = context |> Map.take([:rich_fk_diagnostics]) |> Map.to_list()
+    start_supervised!({PlainRepo, [database: db, pool_size: 1] ++ option})
 
     PlainRepo.query!("CREATE TABLE fk_plain_parent (id INTEGER PRIMARY KEY)")
 
@@ -51,6 +53,32 @@ defmodule XqliteEcto3.FkConstraintDefaultConfigTest do
     :ok
   end
 
+  test "without the option, a violated foreign_key_constraint is a changeset error" do
+    cs = %Child{} |> change(parent_id: 999) |> foreign_key_constraint(:parent_id)
+
+    assert {:error, %Ecto.Changeset{errors: [parent_id: {_message, meta}]}} =
+             PlainRepo.insert(cs)
+
+    assert meta[:constraint] == :foreign
+    assert meta[:constraint_name] == "fk_plain_child_parent_id_fkey"
+  end
+
+  @tag rich_fk_diagnostics: false
+  test "with the option off, a violated foreign_key_constraint raises undiagnosed" do
+    cs = %Child{} |> change(parent_id: 999) |> foreign_key_constraint(:parent_id)
+
+    err = assert_raise XqliteEcto3.Error, fn -> PlainRepo.insert(cs) end
+
+    assert %XqliteEcto3.Error{
+             type: :constraint_violation,
+             details: %XqliteEcto3.Error.Constraint{
+               subtype: :constraint_foreign_key,
+               fk_diagnostics: :not_run
+             }
+           } = err
+  end
+
+  @tag rich_fk_diagnostics: false
   test "an FK violation surfaces the structured error, not a nil-name constraint" do
     cs = change(%Child{}, parent_id: 999)
 
@@ -62,6 +90,7 @@ defmodule XqliteEcto3.FkConstraintDefaultConfigTest do
            } = err
   end
 
+  @tag rich_fk_diagnostics: false
   test "a declared foreign_key_constraint with match: :suffix does not crash" do
     cs =
       %Child{}
@@ -71,6 +100,7 @@ defmodule XqliteEcto3.FkConstraintDefaultConfigTest do
     assert_raise XqliteEcto3.Error, fn -> PlainRepo.insert(cs) end
   end
 
+  @tag rich_fk_diagnostics: false
   test "no_assoc_constraint on a still-referenced parent surfaces the structured error" do
     PlainRepo.query!("INSERT INTO fk_plain_parent (id) VALUES (1)")
     PlainRepo.query!("INSERT INTO fk_plain_child (id, parent_id) VALUES (1, 1)")

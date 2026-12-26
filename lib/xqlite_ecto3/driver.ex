@@ -17,7 +17,7 @@ defmodule XqliteEcto3.Driver do
     :stmt_cache,
     savepoint: 0,
     default_transaction_mode: :immediate,
-    rich_fk_diagnostics: false,
+    rich_fk_diagnostics: true,
     diagnostics_budget_ms: 500,
     stmt_cache_size: 50
   ]
@@ -49,7 +49,7 @@ defmodule XqliteEcto3.Driver do
     custom_pragmas = Keyword.get(opts, :custom_pragmas, [])
     default_transaction_mode = Keyword.get(opts, :default_transaction_mode, :immediate)
     statement_cache_size = Keyword.get(opts, :statement_cache_size, 50)
-    rich_fk_diagnostics = Keyword.get(opts, :rich_fk_diagnostics, false)
+    rich_fk_diagnostics = Keyword.get(opts, :rich_fk_diagnostics, true)
     diagnostics_budget_ms = Keyword.get(opts, :diagnostics_budget_ms, 500)
     hooks = Keyword.get(opts, :hooks, [])
     limits = Keyword.get(opts, :limits, [])

@@ -79,8 +79,8 @@ defmodule XqliteEcto3.Error do
   defmodule FkViolation do
     @moduledoc """
     One row of `PRAGMA foreign_key_check`, resolved against
-    `PRAGMA foreign_key_list` — produced by the opt-in rich FK
-    diagnostics (`rich_fk_diagnostics: true` repo config).
+    `PRAGMA foreign_key_list` — produced by the rich FK diagnostics
+    (`rich_fk_diagnostics` in the repo config, on by default).
 
     `constraint_name` is synthesized from the child table and columns
     using Ecto's default convention (`"<table>_<column>_fkey"`) so
@@ -122,7 +122,7 @@ defmodule XqliteEcto3.Error do
     constraint subtypes plus the structural details xqlite parsed at
     the NIF boundary.
 
-    For `subtype: :constraint_foreign_key` with the opt-in
+    For `subtype: :constraint_foreign_key` with the default
     `rich_fk_diagnostics: true` repo config, `fk_violations` carries
     the exact violating rows and `fk_diagnostics` reports whether the
     diagnosis ran: `:not_run` (flag off or non-FK error), `:ok`

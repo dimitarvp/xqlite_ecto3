@@ -1,6 +1,6 @@
 defmodule XqliteEcto3.FkDiagnostics do
   @moduledoc """
-  Opt-in rich foreign-key diagnostics (`rich_fk_diagnostics: true`
+  Rich foreign-key diagnostics, on by default (`rich_fk_diagnostics`
   repo config).
 
   SQLite reports FK violations as a bare "FOREIGN KEY constraint
