@@ -39,7 +39,7 @@ defmodule XqliteEcto3.Types.Array do
   ## Opt-in DB-level enforcement
 
   `XqliteEcto3.Migration.array_check/3` returns a CHECK constraint,
-  `json_type(col) = 'array'`, that rejects non-array JSON
+  `json_valid(col) AND json_type(col) = 'array'`, that rejects invalid and non-array JSON
   (including `null`, scalars, objects) at insert/update time:
 
       create XqliteEcto3.Migration.array_check(:posts, :tags)
@@ -55,7 +55,12 @@ defmodule XqliteEcto3.Types.Array do
       add :first_tag, :string,
         generated: "GENERATED ALWAYS AS (json_extract(tags, '$[0]')) STORED"
 
-  Then index `:first_tag` normally.
+  Then index `:first_tag` normally. `:generated` takes SQLite's whole clause
+  and the adapter writes it as it stands. A table that already holds rows
+  takes a new column as `VIRTUAL` only: SQLite refuses a `STORED` one. The
+  table rebuild refuses a table with a generated column, so no `modify` works
+  on it afterwards. A `modify` with `:generated` raises, and so does an `add`
+  with one in the same `alter` block as a `modify`.
 
   ## Limitation: `:array_type` shared tests stay excluded
 

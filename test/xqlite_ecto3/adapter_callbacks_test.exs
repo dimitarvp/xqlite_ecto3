@@ -1,6 +1,8 @@
 defmodule XqliteEcto3.AdapterCallbacksTest do
   use ExUnit.Case, async: true
 
+  alias Ecto.Integration.PoolRepo
+
   describe "autogenerate/1" do
     test ":id returns nil (SQLite assigns via INTEGER PRIMARY KEY AUTOINCREMENT)" do
       assert XqliteEcto3.autogenerate(:id) == nil
@@ -37,6 +39,48 @@ defmodule XqliteEcto3.AdapterCallbacksTest do
 
     test "is transparent to return shape" do
       assert XqliteEcto3.lock_for_migrations(:meta, [], fn -> {:ok, 42} end) == {:ok, 42}
+    end
+  end
+
+  describe "read_only_transaction/3" do
+    setup do
+      PoolRepo.query!("DROP TABLE IF EXISTS cb_read_only")
+      PoolRepo.query!("CREATE TABLE cb_read_only(a INTEGER)")
+      on_exit(fn -> PoolRepo.query!("PRAGMA query_only = 0") end)
+    end
+
+    test "refuses a write, needs no write lock, and the connection writes again afterwards" do
+      write = fn -> PoolRepo.query("INSERT INTO cb_read_only VALUES (1)") end
+      {:ok, lock_holder} = XqliteNIF.open(PoolRepo.config()[:database])
+      :ok = XqliteNIF.begin(lock_holder, :immediate)
+
+      assert {:ok, {true, {:error, %XqliteEcto3.Error{type: :read_only_database}}}} =
+               XqliteEcto3.read_only_transaction(PoolRepo, [], fn ->
+                 {PoolRepo.in_transaction?(), write.()}
+               end)
+
+      :ok = XqliteNIF.close(lock_holder)
+      assert {:ok, %{num_rows: 1}} = write.()
+    end
+
+    test "leaves query_only as it was, however the function ends" do
+      read_only = &XqliteEcto3.read_only_transaction(PoolRepo, [], &1)
+      rolled_back = fn -> PoolRepo.rollback(:no) end
+      deferred = &PoolRepo.transaction(&1, mode: :deferred)
+      raising = fn -> read_only.(fn -> raise "no" end) end
+
+      for earlier <- [0, 1],
+          {run, ending} <- [
+            {fn -> read_only.(fn -> :done end) end, {:ok, :done}},
+            {fn -> assert_raise RuntimeError, raising end, %RuntimeError{message: "no"}},
+            {fn -> read_only.(rolled_back) end, {:error, :no}},
+            {fn -> read_only.(fn -> deferred.(rolled_back) end) end, {:error, :rollback}},
+            {fn -> deferred.(fn -> read_only.(rolled_back) end) end, {:error, :rollback}}
+          ] do
+        PoolRepo.query!("PRAGMA query_only = #{earlier}")
+        assert run.() == ending
+        assert %{rows: [[^earlier]]} = PoolRepo.query!("PRAGMA query_only")
+      end
     end
   end
 

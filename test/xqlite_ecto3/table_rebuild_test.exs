@@ -327,6 +327,17 @@ defmodule XqliteEcto3.TableRebuildTest do
       assert doubled == 20
       assert tripled == 30
     end
+
+    test "refuses a modify, or an add beside one, that asks for a generated column" do
+      create("CREATE TABLE rb_asks(base INTEGER, doubled INTEGER)")
+      opts = [generated: "GENERATED ALWAYS AS (base * 2) VIRTUAL"]
+
+      for op <- [:modify, :add, :add_if_not_exists] do
+        changes = [{:modify, :base, :integer, [null: true]}, {op, :doubled, :integer, opts}]
+        error = assert_refused(:unpreservable_construct, fn -> run_alter(:rb_asks, changes) end)
+        assert %{construct: :generated_columns, column: "doubled"} = error
+      end
+    end
   end
 
   describe "modify column" do
@@ -828,6 +839,15 @@ defmodule XqliteEcto3.TableRebuildTest do
 
       assert plain == [["id"], ["note"]]
       assert rebuilt == plain
+    end
+
+    test "a conditional add or removal finds a generated column" do
+      create("CREATE TABLE rb_cond5(base INTEGER, doubled INTEGER AS (base * 2))")
+      assert {:ok, []} = run_alter(:rb_cond5, [{:add_if_not_exists, :doubled, :integer, []}])
+      assert {:ok, []} = run_alter(:rb_cond5, [{:remove_if_exists, :doubled, :integer}])
+
+      assert %{rows: [["base"]]} =
+               TestRepo.query!("SELECT name FROM pragma_table_xinfo('rb_cond5')")
     end
 
     test "a change naming a column the table does not have refuses loudly" do

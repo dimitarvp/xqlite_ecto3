@@ -23,8 +23,11 @@ read out of the file it names. Paths are relative to `lib/xqlite_ecto3/`.
   `handle_execute/4`, plus the statement cache, the cancel wiring and the
   transaction-state sync. `query.ex` holds `%XqliteEcto3.Query{}` and its
   `DBConnection.Query` implementation, whose `encode/3` converts every
-  parameter; `raw_conn.ex` is the sentinel query that hands `with_xqlite/3` the
-  raw xqlite connection reference. `cancellation.ex` holds
+  parameter; `raw_conn.ex` is the sentinel query that hands `with_xqlite/3` and
+  `Connection.read_only_transaction/3` the raw xqlite connection reference (the
+  latter puts `query_only` back through it, because DBConnection closes a
+  connection asked for a query while its transaction rolls back).
+  `cancellation.ex` holds
   `spawn_canceller/2`, the process every deadline-bounded call arms before it
   enters a dirty NIF that would block a timer of its own.
 - `data_type.ex` — `column_type/2`, `sqlite_affinity/1`, `bare_typename?/1`,
@@ -252,7 +255,7 @@ changes}` to `Ecto.Adapters.SQL.execute_ddl/4`, which calls
 `Connection.execute_ddl/1` and runs each rendered statement. An alter block
 branches three ways: any `:modify` triggers the rebuild; otherwise any
 `add_if_not_exists` / `remove_if_exists` is resolved against
-`pragma_table_info` by `resolve_conditional_changes/2`, which threads the live
+`pragma_table_xinfo` by `resolve_conditional_changes/2`, which threads the live
 column set through the block so two conditional changes to one column agree;
 otherwise the changes pass through.
 

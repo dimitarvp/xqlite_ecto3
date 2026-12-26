@@ -9,6 +9,7 @@ defmodule XqliteEcto3.MigrationHelpersTest do
   use XqliteEcto3.AdapterCase, async: true
   use ExUnitProperties
 
+  alias Ecto.Migration.Table
   alias XqliteEcto3.Error
   alias XqliteEcto3.Migration
 
@@ -34,38 +35,41 @@ defmodule XqliteEcto3.MigrationHelpersTest do
     end
   end
 
-  describe "enum_check/4 over a list of atoms" do
-    test "doubles a single quote inside a value" do
-      assert Migration.enum_check(:users, :status, [:active, :"it's"]).check ==
-               "status IN ('active', 'it''s')"
-    end
-
-    property "is true for each listed value and false for any other" do
-      check all(
-              texts <- list_of(enum_text(), min_length: 1, max_length: 4),
-              other <- enum_text(),
-              max_runs: @law_runs
-            ) do
-        constraint = Migration.enum_check(:items, :value, Enum.map(texts, &String.to_atom/1))
-        assert_members(constraint.check, texts, other)
+  describe "enum_check/4" do
+    test "writes names and strings as text, integers as numbers and the column quoted" do
+      for {values, list} <- [
+            {[:active, :"it's"], "'active', 'it''s'"},
+            {[mail: "email", tel: "it's"], "'email', 'it''s'"},
+            {[high: 3, low: 1, med: 2], "3, 1, 2"}
+          ] do
+        assert Migration.enum_check(:users, :order, values).check == ~s|"order" IN (#{list})|
       end
     end
-  end
 
-  describe "enum_check/4 over a keyword list" do
-    test "keeps the declared order of the integers" do
-      assert Migration.enum_check(:tasks, :priority, high: 3, low: 1, med: 2).check ==
-               "priority IN (3, 1, 2)"
-    end
-
-    property "is true for each listed integer and false for any other" do
+    property "the column takes each declared value and refuses any other" do
       check all(
-              values <- list_of({atom(:alphanumeric), int64()}, min_length: 1, max_length: 4),
-              other <- int64(),
+              column <- member_of([:order, :group, :select, :check, :default, :"a \"b\" 'c'"]),
+              {type, member} <- member_of(string: enum_text(), integer: int64()),
+              declared <- list_of(member, min_length: 1, max_length: 4),
+              other <- member,
+              names? <- boolean(),
               max_runs: @law_runs
             ) do
-        constraint = Migration.enum_check(:items, :value, values)
-        assert_members(constraint.check, Keyword.values(values), other)
+        to_value = if names? and type == :string, do: &String.to_atom/1, else: &{:name, &1}
+        values = Enum.map(declared, to_value)
+        TestRepo.query!("DROP TABLE IF EXISTS enum_law")
+        ddl!({:create, %Table{name: "enum_law"}, [{:add, column, type, []}]})
+        ddl!({:create, Migration.enum_check("enum_law", column, values, name: :enum_law)})
+
+        for value <- [other | declared] do
+          judge = "SELECT ?1 IN (#{Enum.map_join(declared, ", ", fn _ -> "?" end)})"
+          %{rows: [[declared?]]} = TestRepo.query!(judge, [value | declared])
+
+          case TestRepo.query("INSERT INTO enum_law VALUES (?1)", [value]) do
+            {:ok, _} -> assert declared? == 1
+            {:error, error} -> assert {declared?, refused_by(error)} == {0, "enum_law"}
+          end
+        end
       end
     end
   end
@@ -100,17 +104,19 @@ defmodule XqliteEcto3.MigrationHelpersTest do
     end
   end
 
-  test "enum_check/4 raises ArgumentError for an empty values list" do
-    assert_raise ArgumentError, fn -> Migration.enum_check(:users, :status, []) end
+  test "enum_check/4 raises ArgumentError for no value and for one that is no string or integer" do
+    for values <- [[], [1.5], [basic: 1.5], [basic: :low], [{"basic", 1}]] do
+      assert_raise ArgumentError, fn -> Migration.enum_check(:users, :status, values) end
+    end
   end
 
-  test "both checks are NULL for a NULL in the column of a table named by a binary" do
-    for constraint <- [
-          Migration.enum_check("items", :value, [:active]),
-          Migration.array_check("items", :value)
+  test "both checks are NULL for a NULL in a column that has a keyword for its name" do
+    for %{check: check} <- [
+          Migration.enum_check("items", :order, [:active]),
+          Migration.array_check("items", :order)
         ] do
       assert %{rows: [[1]]} =
-               TestRepo.query!("SELECT (#{constraint.check}) IS NULL FROM (SELECT NULL AS value)")
+               TestRepo.query!(~s|SELECT (#{check}) IS NULL FROM (SELECT NULL AS "order")|)
     end
   end
 
@@ -122,15 +128,15 @@ defmodule XqliteEcto3.MigrationHelpersTest do
     test "enum_check/4 rejects a value outside the list under its default name" do
       assert {:ok, _} = insert("status", "archived")
       assert {:error, error} = insert("status", "deleted")
-      assert %Error{details: %Error.Constraint{constraint_name: "status_enum_check"}} = error
+      assert refused_by(error) == "status_enum_check"
     end
 
-    test "array_check/3 rejects JSON that is not an array under the :name it was given" do
+    test "array_check/3 rejects text that is no strict JSON array under the :name it was given" do
       assert {:ok, _} = insert("tags", ~s(["a"]))
 
-      for not_an_array <- [~s({"a":1}), "1", ~s("a"), "null"] do
-        assert {:error, error} = insert("tags", not_an_array)
-        assert %Error{details: %Error.Constraint{constraint_name: "tags_are_a_list"}} = error
+      for refused <- [~s({"a":1}), "1", ~s("a"), "null", "[1,]", "['a']", "[NaN]", "a", ""] do
+        assert {:error, error} = insert("tags", refused)
+        assert refused_by(error) == "tags_are_a_list"
       end
     end
   end
@@ -138,11 +144,10 @@ defmodule XqliteEcto3.MigrationHelpersTest do
   defp insert(column, value),
     do: TestRepo.query("INSERT INTO helper_checks(#{column}) VALUES (?1)", [value])
 
-  defp assert_members(check, listed, other) do
-    for value <- [other | listed] do
-      %{rows: [[result]]} = TestRepo.query!("SELECT #{check} FROM (SELECT ?1 AS value)", [value])
-      assert result == if(value in listed, do: 1, else: 0)
-    end
+  defp refused_by(%Error{details: %Error.Constraint{constraint_name: name}}), do: name
+
+  defp ddl!(command) do
+    {:ok, []} = XqliteEcto3.execute_ddl(Ecto.Adapter.lookup_meta(TestRepo), command, [])
   end
 
   defp int64 do
@@ -156,6 +161,7 @@ defmodule XqliteEcto3.MigrationHelpersTest do
   defp enum_text do
     [
       member_of(["'", "''", "\"", "\\", " ", ",", ")", "--", "?1", "é", "日本", "active"]),
+      member_of(["NULL", "order", "check", "OR 1=1", "01", "1", "CURRENT_DATE"]),
       string(:printable, max_length: 3)
     ]
     |> one_of()

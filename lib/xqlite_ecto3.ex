@@ -755,7 +755,7 @@ defmodule XqliteEcto3 do
 
   # SQLite does not support `ADD COLUMN IF NOT EXISTS`, `DROP COLUMN IF EXISTS`,
   # or `ALTER TABLE ... MODIFY COLUMN`, so both are emulated: the conditional
-  # forms resolve against PRAGMA table_info into plain :add / :remove, and
+  # forms resolve against PRAGMA table_xinfo into plain :add / :remove, and
   # :modify triggers the table-rebuild dance below. One rebuild batches every
   # change in the alter block, not one rebuild per column.
   @impl Ecto.Adapter.Migration
@@ -843,7 +843,7 @@ defmodule XqliteEcto3 do
     {:ok, %{rows: rows}} =
       Ecto.Adapters.SQL.query(
         meta,
-        "SELECT name FROM pragma_table_info(?1)",
+        "SELECT name FROM pragma_table_xinfo(?1) WHERE hidden <> 1",
         [to_string(name)],
         opts
       )
@@ -945,7 +945,7 @@ defmodule XqliteEcto3 do
     storage = fetch_table_storage!(meta, table, opts)
 
     refuse_reference_changes!(table, changes)
-    refuse_collation_changes!(table, changes)
+    refuse_unpreservable_options!(table, changes)
     refuse_virtual_table!(table, storage)
     refuse_unpreservable_constraints!(meta, table, storage, opts)
     refuse_incoming_actions_on_populated!(meta, table, opts)
@@ -1409,17 +1409,18 @@ defmodule XqliteEcto3 do
       "supports it), or make the change by hand with execute/1."
   end
 
-  defp refuse_collation_changes!(table, changes) do
-    collated =
+  defp refuse_unpreservable_options!(table, changes) do
+    refused =
       for {op, name, _type, opts} <- changes,
-          op in [:add, :add_if_not_exists, :modify] and opts[:collation] != nil,
-          do: {op, name}
+          {option, construct} <- [collation: :collate, generated: :generated_columns],
+          op in [:add, :add_if_not_exists, :modify] and opts[option] != nil,
+          do: {op, name, option, construct}
 
-    case collated do
+    case refused do
       [] ->
         :ok
 
-      [{op, column} | _rest] ->
+      [{op, column, option, construct} | _rest] ->
         remedy =
           if op == :modify,
             do: "Recreate the table by hand with execute/1 instead.",
@@ -1428,12 +1429,12 @@ defmodule XqliteEcto3 do
         raise XqliteEcto3.RebuildRefusedError,
           reason: :unpreservable_construct,
           table: to_string(table.name),
-          construct: :collate,
+          construct: construct,
           column: to_string(column),
           message:
             "cannot rebuild #{inspect(table.name)} for ALTER ... MODIFY: #{op} " <>
-              "#{inspect(column)} sets a collation, and a table that declares " <>
-              "#{unpreservable_description(:collate)} cannot be rebuilt again, so this " <>
+              "#{inspect(column)} sets `#{option}:`, and a table that declares " <>
+              "#{unpreservable_description(construct)} cannot be rebuilt again, so this " <>
               "migration could not be rolled back. " <> remedy
     end
   end

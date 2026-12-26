@@ -62,6 +62,8 @@ defmodule XqliteEcto3.Migration do
   on the referencing rows.
   """
 
+  alias XqliteEcto3.Connection
+
   @doc """
   Returns the CHECK constraint that restricts a column to a fixed set of
   values, matching an `Ecto.Enum`'s declared set.
@@ -77,7 +79,7 @@ defmodule XqliteEcto3.Migration do
         string-backed form of `Ecto.Enum`. Emits `col IN ('active', 'archived')`.
       * **keyword list** (e.g. `[active: 1, archived: 2]`), matching the
         integer-backed form of `Ecto.Enum`. Emits `col IN (1, 2)` in declared
-        order.
+        order. A string (e.g. `[active: "a"]`) is written as quoted text.
     * `opts` — the one option is `:name`, the constraint's name. Without it the
       name is `"<column>_enum_check"`. It takes an atom or a non-empty string.
 
@@ -109,14 +111,14 @@ defmodule XqliteEcto3.Migration do
       %Ecto.Migration.Constraint{
         table: "users",
         name: "status_enum_check",
-        check: "status IN ('active', 'archived')"
+        check: ~s|"status" IN ('active', 'archived')|
       }
 
       iex> XqliteEcto3.Migration.enum_check(:tasks, :priority, low: 1, high: 3).check
-      "priority IN (1, 3)"
+      ~s|"priority" IN (1, 3)|
 
   Raises `ArgumentError` for any other option, and unless `table` is an atom or
-  a string, `column` is an atom and `values` is a non-empty list.
+  a string, `column` is an atom and `values` is a non-empty list of such values.
   """
   @spec enum_check(atom() | String.t(), atom(), [atom()] | keyword(), keyword()) ::
           Ecto.Migration.Constraint.t()
@@ -125,7 +127,8 @@ defmodule XqliteEcto3.Migration do
   def enum_check(table, column, values, opts)
       when (is_atom(table) or is_binary(table)) and is_atom(column) and is_list(values) and
              values != [] do
-    check = "#{column} IN (#{format_values(values)})"
+    list = Enum.map_join(values, ", ", &enum_literal/1)
+    check = "#{Connection.quote_name(column)} IN (#{list})"
     build_constraint(table, "#{column}_enum_check", check, opts)
   end
 
@@ -135,20 +138,22 @@ defmodule XqliteEcto3.Migration do
             "values list, got: #{inspect(table)}, #{inspect(column)} and #{inspect(values)}"
   end
 
-  defp format_values([{key, _v} | _] = kv) when is_atom(key) do
-    kv |> Keyword.values() |> Enum.map_join(", ", &to_string/1)
-  end
+  defp enum_literal({name, value}) when is_atom(name) and (is_binary(value) or is_integer(value)),
+    do: enum_literal(value)
 
-  defp format_values(atoms) when is_list(atoms) do
-    atoms
-    |> Enum.map(&to_string/1)
-    |> Enum.map_join(", ", &"'#{String.replace(&1, "'", "''")}'")
+  defp enum_literal(name) when is_atom(name), do: name |> Atom.to_string() |> enum_literal()
+  defp enum_literal(value) when is_integer(value), do: Integer.to_string(value)
+  defp enum_literal(value) when is_binary(value), do: "'#{String.replace(value, "'", "''")}'"
+
+  defp enum_literal(value) do
+    raise ArgumentError, "enum_check takes strings and integers as values, got: #{inspect(value)}"
   end
 
   @doc """
   Returns the CHECK constraint that restricts a column to hold a JSON
   array (any non-array JSON — including objects, scalars, and `null` —
-  is rejected). Pass it to `Ecto.Migration.create/1`.
+  is rejected, and so is text that is no strict JSON, such as `[1,]` or
+  `['a']`). Pass it to `Ecto.Migration.create/1`.
 
   Pair with `XqliteEcto3.Types.Array` (which stores as JSON TEXT) when
   you want the DB to refuse malformed writes from non-Ecto paths
@@ -174,7 +179,9 @@ defmodule XqliteEcto3.Migration do
 
   ## Without the helper
 
-      create constraint(:posts, :tags_array_check, check: "json_type(tags) = 'array'")
+      create constraint(:posts, :tags_array_check,
+        check: "json_valid(tags) AND json_type(tags) = 'array'"
+      )
 
   ## In the changeset
 
@@ -186,7 +193,7 @@ defmodule XqliteEcto3.Migration do
       %Ecto.Migration.Constraint{
         table: "posts",
         name: "tags_array_check",
-        check: "json_type(tags) = 'array'"
+        check: ~s|json_valid("tags") AND json_type("tags") = 'array'|
       }
 
   Raises `ArgumentError` for any other option, and unless `table` is an atom or
@@ -197,7 +204,9 @@ defmodule XqliteEcto3.Migration do
 
   def array_check(table, column, opts)
       when (is_atom(table) or is_binary(table)) and is_atom(column) do
-    build_constraint(table, "#{column}_array_check", "json_type(#{column}) = 'array'", opts)
+    name = Connection.quote_name(column)
+    check = "json_valid(#{name}) AND json_type(#{name}) = 'array'"
+    build_constraint(table, "#{column}_array_check", check, opts)
   end
 
   def array_check(table, column, _opts) do

@@ -309,8 +309,7 @@ create enum_check(:users, :status, [:active, :archived, :suspended])
 
 The constraint's name is the column's name plus `_enum_check`, here
 `status_enum_check`; the `:name` option sets another one. The equivalent
-without the helper (identical SQL, nothing in it is specific to
-XqliteEcto3):
+without the helper (nothing in it is specific to XqliteEcto3):
 
 ```elixir
 create constraint(:users, :status_enum_check,

@@ -1,9 +1,6 @@
 defmodule XqliteEcto3.RawConn do
   @moduledoc false
 
-  # Sentinel DBConnection query: `XqliteEcto3.Driver.handle_execute/4`
-  # answers it with the raw XqliteNIF connection reference instead of
-  # running SQL. Exists solely to power `XqliteEcto3.with_xqlite/3`.
   defstruct []
 
   defimpl DBConnection.Query do

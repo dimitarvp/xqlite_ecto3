@@ -98,6 +98,19 @@ defmodule XqliteEcto3.Connection do
     DBConnection.stream(conn, query, params, opts)
   end
 
+  @impl true
+  def read_only_transaction(conn, opts, fun) do
+    handle = DBConnection.execute!(conn, %XqliteEcto3.RawConn{}, [])
+    {:ok, earlier} = XqliteNIF.get_pragma(handle, "query_only")
+    {:ok, _} = XqliteNIF.set_pragma(handle, "query_only", true)
+
+    try do
+      DBConnection.transaction(conn, fun, Keyword.put(opts, :mode, :deferred))
+    after
+      XqliteNIF.set_pragma(handle, "query_only", earlier)
+    end
+  end
+
   # xqlite's Rust layer parses SQLite's constraint error message text once
   # and ships structured details (table, columns, index_name, constraint_name)
   # alongside the subtype atom. We read those fields directly.
@@ -2139,14 +2152,19 @@ defmodule XqliteEcto3.Connection do
     null = Keyword.get(opts, :null)
     pk = table.primary_key != :composite and Keyword.get(opts, :primary_key, false)
     collation = Keyword.get(opts, :collation)
+    generated = Keyword.get(opts, :generated)
 
     [
+      generated_expr(generated),
       default_expr(default, name, type),
       null_expr(null),
       collate_expr(collation),
       pk_expr(pk, type)
     ]
   end
+
+  defp generated_expr(nil), do: []
+  defp generated_expr(clause) when is_binary(clause), do: [?\s, clause]
 
   defp collate_expr(nil), do: []
   defp collate_expr(name), do: [" COLLATE ", quote_name(name)]
@@ -2188,6 +2206,9 @@ defmodule XqliteEcto3.Connection do
   defp default_expr({:ok, value}, name, type) do
     unsupported_default!(value, :unsupported_shape, column: name, type: type)
   end
+
+  defp index_expr({direction, column}),
+    do: [index_expr(column) | order_dir_suffix(direction, nil)]
 
   defp index_expr(literal) when is_binary(literal), do: literal
   defp index_expr(literal), do: quote_name(literal)

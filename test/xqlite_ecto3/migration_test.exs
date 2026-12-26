@@ -72,6 +72,21 @@ defmodule XqliteEcto3.MigrationTest do
     assert sql == ~s|CREATE INDEX "users_lower_email_index" ON "users" (lower(email))|
   end
 
+  test "an index keeps the direction of each column, and SQLite refuses a NULLS order" do
+    TestRepo.query!("CREATE TABLE mig_desc (a INTEGER, b TEXT, c INTEGER)")
+    ddl!({:create, Ecto.Migration.index(:mig_desc, [:a, asc: :c, desc: :b, desc: "lower(b)"])})
+
+    assert %{rows: [["a", 0], ["c", 0], ["b", 1], [nil, 1]]} =
+             TestRepo.query!("""
+             SELECT i.name, i."desc" FROM pragma_index_list('mig_desc') AS l
+             JOIN pragma_index_xinfo(l.name) AS i WHERE i.key ORDER BY i.seqno
+             """)
+
+    nulls_last = {:create, Ecto.Migration.index(:mig_desc, desc_nulls_last: :a)}
+    error = assert_raise XqliteEcto3.Error, fn -> ddl!(nulls_last) end
+    assert error.type == :sqlite_failure
+  end
+
   test "execute_ddl generates partial index with WHERE" do
     alias XqliteEcto3.Connection
 
@@ -410,6 +425,44 @@ defmodule XqliteEcto3.MigrationTest do
 
       assert notnull_flags("mig_dt_default")["at"] == 1
     end
+  end
+
+  defmodule GeneratedColumnMigration do
+    use Ecto.Migration
+
+    def up do
+      create table(:mig_generated) do
+        add(:tags, :string)
+
+        add(:first_tag, :string,
+          generated: "GENERATED ALWAYS AS (json_extract(tags, '$[0]')) STORED"
+        )
+      end
+
+      create(index(:mig_generated, [:first_tag]))
+    end
+  end
+
+  test "SQLite computes a :generated column, and a query finds a row by it" do
+    :ok = Ecto.Migrator.up(TestRepo, 20_261_226_001, GeneratedColumnMigration, log: false)
+    TestRepo.query!(~s|INSERT INTO mig_generated(tags) VALUES ('["a","b"]'), ('["b"]')|)
+    found = from(p in "mig_generated", where: p.first_tag == "b", select: p.tags)
+    assert TestRepo.all(found) == [~s(["b"])]
+
+    add = fn storage ->
+      count = [generated: "GENERATED ALWAYS AS (json_array_length(tags)) " <> storage]
+      table = %Ecto.Migration.Table{name: :mig_generated}
+      ddl!({:alter, table, [{:add, :tag_count, :integer, count}]})
+    end
+
+    error = assert_raise XqliteEcto3.Error, fn -> add.("STORED") end
+    assert error.type == :sqlite_failure
+    add.("VIRTUAL")
+    assert %{rows: [[2], [1]]} = TestRepo.query!("SELECT tag_count FROM mig_generated")
+  end
+
+  defp ddl!(command) do
+    {:ok, []} = XqliteEcto3.execute_ddl(Ecto.Adapter.lookup_meta(TestRepo), command, [])
   end
 
   defp notnull_flags(table) do

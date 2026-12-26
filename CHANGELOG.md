@@ -422,6 +422,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A column's `generated:` option reaches the table.** `add :first_tag,
+  :string, generated: "GENERATED ALWAYS AS (json_extract(tags, '$[0]'))
+  STORED"`, the example in the docs of `XqliteEcto3.Types.Array`, was
+  accepted and the clause left out of the SQL, so the column was a plain one
+  that stayed `NULL`. The clause is now written as it stands, in
+  `create table` and in `add`. A column an earlier version created that way
+  stays a plain one: drop its index and the column, then add it again as
+  `VIRTUAL`, because SQLite refuses a new `STORED` column on a table that
+  holds rows. The table rebuild cannot keep a generated column. A `modify` with `generated:`, and an `add` with one in the same
+  `alter` block as a `modify`, raise `XqliteEcto3.RebuildRefusedError`
+  before anything changes.
+
+- **`add_if_not_exists` and `remove_if_exists` see a generated column.** The
+  removal did nothing and reported success; the add failed with "duplicate
+  column name".
+
+- **`enum_check/4` keeps out what the enum does not declare when its values
+  are strings.** The strings of `[mail: "email", tel: "phone"]` were written
+  without quotes. SQLite read them as columns, so the constraint compared
+  the wrong things or the migration failed. `[basic: "01"]` became the number
+  1. A value that is no string and no integer now raises `ArgumentError`.
+  A constraint an earlier version wrote for such an enum stays as it is:
+  drop it and create it again.
+
+- **`enum_check/4` and `array_check/3` take a column whose name is an SQL
+  keyword.** The name was written without quotes, so a column named `:order`
+  failed the migration with a syntax error.
+
+- **`array_check/3` refuses text that is not strict JSON.** SQLite's
+  `json_type` reads JSON5, so a raw write of `[1,]` or `['a']` passed the
+  check, and `Repo.all` then raised for a field of type
+  `XqliteEcto3.Types.Array`. Text that is no JSON at all, which failed with
+  "malformed JSON", is now refused under the constraint's name too. A
+  constraint an earlier version created keeps the old check until you drop
+  it and create it again.
+
+- **An index column takes a direction.** `create index(:posts, desc:
+  :visits)` raised `FunctionClauseError`. SQLite has no `NULLS FIRST` or
+  `NULLS LAST` in an index, so `:desc_nulls_last` and the three like it fail
+  with SQLite's own error.
+
 - **Breaking: `with_cte/3` with `operation: :update_all` or
   `operation: :delete_all` raises `Ecto.QueryError`.** SQLite has no CTE
   that writes. The adapter ran the CTE's query as a plain select: its rows
@@ -643,6 +684,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`mix ecto.query` works.** ecto_sql 3.15 runs the query in a read-only
+  transaction that the adapter has to provide. It did not, and the task
+  raised `ArgumentError`. The query now runs in a transaction that takes no
+  write lock, with SQLite's `query_only` on for its length. A write inside
+  it fails with `type: :read_only_database`, and the setting returns to its
+  earlier value afterwards.
+
 - **The repo option `:limits`.** A keyword list such as
   `limits: [expr_depth: 300]` sets SQLite's limits on every pooled
   connection, as the same option of `Xqlite.open/2` does, before anything
@@ -669,8 +717,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   holds when the constraint is added and answers
   `type: :constraint_violation` if one of them fails the check. `exclude:`,
   `validate: false` and `drop_if_exists constraint` still raise
-  `ArgumentError`, because SQLite has no statement for them. SQLite does
-  not drop a foreign key, a UNIQUE or a PRIMARY KEY by name and answers
+  `ArgumentError`, because SQLite has no statement for them. SQLite drops
+  a named foreign key the same way:
+  `drop constraint(:kids, :kids_parent_id_fkey)` removes it and leaves the
+  column. It does not drop a UNIQUE or a PRIMARY KEY by name and answers
   `type: :sqlite_failure`. The table rebuild still rejects a table that
   carries a CHECK, so put a `modify` of that table before the constraint.
 
